@@ -102,6 +102,16 @@ beats of the master clock, a boundary of four beats falls on every fourth beat.
   and the loop mode. A deck without a track, or with neither a loop nor a tempo, is refused; a part
   that runs past the end of the track is cut there. The track is copied as it is, without its
   stems, its key lock or the effects of its channel.
+  The manual names the loop recorder as a source of samples beside the track decks (*Advanced
+  Usage Tutorials*, *Working with Remix Decks*, read 28 Nov 2026) and says no more: how the
+  capture starts, what it takes and what the cell gets are Platter's own, under *Differences*.
+  `remix.cell.capture.recorder` copies the loop of the loop recorder into a cell: the whole loop,
+  in loop mode, at the tempo of the clock when it was recorded, named *Loop recorder*. The
+  processor copies it a chunk per block into room the control side allocated, so the audio thread
+  neither allocates nor waits; a bar at 48 kHz takes two blocks. It is refused while the recorder
+  has no finished loop: empty, waiting for the beat, in its first pass or in an overdub. An
+  overdub, an undo, a redo or a delete that comes before the copy is done changes the loop under
+  it, and the copy is dropped with a message rather than give a cell half of each loop.
 
 Every action is a command:
 
@@ -125,6 +135,7 @@ Every action is a command:
 | `remix.cell.release` | The key of the cell is released: a cell in gate mode stops |
 | `remix.cell.reverse.toggle` | Plays the cell backwards, or forwards again |
 | `remix.cell.capture` | `from`: the deck whose loop is copied into the cell |
+| `remix.cell.capture.recorder` | Copies the loop of the loop recorder into the cell |
 | `remix.slot.punch.toggle` | Switches the punch mode of the slot |
 | `remix.quantize.set` | `beats` `none`, `1`, `2`, `4`, `8` or `16` |
 | `remix.page.set` | `page` 1 to 4: the four cells of each slot the face shows; kept for the session |
@@ -140,7 +151,7 @@ effect send, cue and punch of each slot.
   the quantize, and the mute, punch, stop, effect send, cue, filter and volume of each slot. A cell acts while it is pressed,
   Shift and a press on the cell a slot plays stops the slot, a track dropped on a cell loads into it
   and the context menu of a cell sets its mode, latch or gate and direction, captures from another
-  deck and clears it. The tempo and the gain of a cell have no control on the screen yet; they are
+  deck or the loop recorder and clears it. The tempo and the gain of a cell have no control on the screen yet; they are
   set by commands. An empty cell takes no keyboard focus, so its menu, which offers the captures,
   opens with the pointer only.
 - **The master clock is the tempo of the deck.** The manual gives a remix deck a tempo of its own and
@@ -155,7 +166,7 @@ effect send, cue and punch of each slot.
   effect switched on for a track does not reach a sample by surprise; before this key existed every
   slot went through the effects.
 - **Not yet:** colours, moving the
-  beatgrid of a cell, capture from the loop recorder, and saving or exporting a set. A capture is
+  beatgrid of a cell, and saving or exporting a set. A capture is
   chosen in the menu of the cell, where the manual drags the title of the deck onto the cell. The grid is empty when Platter starts and the type of a remix deck is
   not kept in the settings: it starts as a track deck. A restart of the engine, on a change of
   audio device, empties the grid too; the deck stays a remix deck.
@@ -166,6 +177,13 @@ effect send, cue and punch of each slot.
   round would jump back. A run ends when nothing in the slot plays or waits.
 - **A boundary counts the beats of the clock**, not bars of a track: with four beats the boundary is
   every fourth beat since the engine started, which is not tied to the downbeat of a deck.
+
+- **The capture from the loop recorder** follows the capture from a deck, as the manual gives no
+  steps for it: it is chosen in the menu of the cell, takes the whole loop in loop mode at the
+  tempo it was recorded at, and is refused while a pass or an overdub runs rather than wait for
+  its end, so a cell never holds half a pass. The loop recorder goes on as it was.
+- **The name of a cell from the loop recorder** is *Loop recorder* in English in both languages
+  for now: the engine names cells, and it has no texts of its own.
 
 ## Edge cases
 

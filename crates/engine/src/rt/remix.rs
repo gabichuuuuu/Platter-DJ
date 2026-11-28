@@ -575,7 +575,7 @@ fn retire(audio: Option<TrackAudio>, retired: &mut Producer<Retired>) {
         start: None,
         stems: None,
     });
-    if let Err(rtrb::PushError::Full(item)) = retired.push(Retired(track, None, None)) {
+    if let Err(rtrb::PushError::Full(item)) = retired.push(Retired(track, None, None, None)) {
         std::mem::forget(item);
     }
 }

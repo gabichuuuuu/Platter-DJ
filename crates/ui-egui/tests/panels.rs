@@ -2966,7 +2966,8 @@ fn the_controls_of_a_remix_deck_do_not_overlap_in_either_language() {
 }
 
 /// The context menu of a cell that holds a sample sets its mode, latch or gate and direction,
-/// captures from the other decks and clears it; that of an empty cell only captures.
+/// captures from the other decks and the loop recorder and clears it; that of an empty cell
+/// only captures.
 #[test]
 fn the_menu_of_a_cell_offers_what_applies_to_it() {
     let menu_of = |index: usize| {
@@ -2986,6 +2987,7 @@ fn the_menu_of_a_cell_offers_what_applies_to_it() {
         "remix.cell.mode.set",
         "remix.cell.trigger_mode.set",
         "remix.cell.reverse.toggle",
+        "remix.cell.capture.recorder",
         "remix.cell.clear",
     ] {
         assert!(
@@ -3002,6 +3004,7 @@ fn the_menu_of_a_cell_offers_what_applies_to_it() {
 
     let (mut stage, empty) = menu_of(3);
     assert!(!empty.contains(&"remix.cell.clear"));
+    assert!(empty.contains(&"remix.cell.capture.recorder"));
     assert!(!empty.contains(&"remix.cell.mode.set"));
     let capture = stage
         .controls()

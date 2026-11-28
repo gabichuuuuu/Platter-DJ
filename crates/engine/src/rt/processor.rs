@@ -16,7 +16,7 @@ use super::clock::{Candidate, Clock};
 use super::deck::DeckPlayer;
 use super::effects::Effects;
 use super::input::{InputReader, InputSource};
-use super::loop_recorder::{LoopRecorder, LoopSource};
+use super::loop_recorder::{LoopCopy, LoopRecorder, LoopSource};
 use super::metronome::Metronome;
 use super::midi_clock::MidiClock;
 use super::preview::PreviewPlayer;
@@ -182,6 +182,8 @@ impl Processor {
         self.shared.block_frame.set(self.midi_clock.frame());
         self.take_commands();
         self.loop_recorder.prepare();
+        let ended = self.loop_recorder.take_copy();
+        self.retire_copy(ended);
         self.clock.choose(self.candidates());
         if channels == 0 {
             output.fill(0.0);
@@ -373,11 +375,21 @@ impl Processor {
             RtCommand::LoopRecord => {
                 let bpm = self.clock.pulse().bpm;
                 self.loop_recorder.record(bpm);
+                let ended = self.loop_recorder.take_copy();
+                self.retire_copy(ended);
+            }
+            RtCommand::LoopCapture { copy } => {
+                let back = self.loop_recorder.capture(copy);
+                self.retire_copy(back);
             }
             RtCommand::LoopPlay => self.loop_recorder.toggle_play(),
             RtCommand::LoopUndo => self.loop_recorder.undo(),
             RtCommand::LoopRedo => self.loop_recorder.redo(),
-            RtCommand::LoopDelete => self.loop_recorder.delete(),
+            RtCommand::LoopDelete => {
+                self.loop_recorder.delete();
+                let ended = self.loop_recorder.take_copy();
+                self.retire_copy(ended);
+            }
             RtCommand::LoopBars { bars } => self.loop_recorder.set_bars(bars),
             RtCommand::LoopSource { source } => self.loop_recorder.set_source(source),
             RtCommand::LoopDryWet { amount } => self.loop_recorder.set_dry_wet(amount),
@@ -442,6 +454,18 @@ impl Processor {
     fn is_live(&self, deck: DeckId) -> bool {
         let channel = &self.channels[deck.index()];
         channel.live.target() > 0.0 || channel.remix.target() > 0.0
+    }
+
+    /// Hands a copy of the loop recorder back to the control side, which turns it into a cell.
+    /// The queue is sized so that it cannot be full; if it ever were, the copy leaks rather
+    /// than be freed here.
+    fn retire_copy(&mut self, copy: Option<Box<LoopCopy>>) {
+        if let Some(copy) = copy
+            && let Err(rtrb::PushError::Full(item)) =
+                self.retired.push(Retired(None, None, None, Some(copy)))
+        {
+            std::mem::forget(item);
+        }
     }
 
     fn apply_mixer(&mut self, command: RtCommand) {

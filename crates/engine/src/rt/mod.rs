@@ -49,7 +49,7 @@ pub use effects::{FxRouting, UNITS};
 pub use input::{INPUT_CHANNELS, InputFeed, InputFrame, InputSource};
 
 pub use lock::Stretcher;
-pub use loop_recorder::{LOOP_BARS, LoopPhase, LoopSource, MAX_LOOP_SECONDS};
+pub use loop_recorder::{LOOP_BARS, LoopCopy, LoopPhase, LoopSource, MAX_LOOP_SECONDS};
 pub use midi_clock::{ClockEvent, ClockMessage, TICKS_PER_BEAT};
 pub use processor::Processor;
 pub use recorder::Recorded;
@@ -486,6 +486,11 @@ pub enum RtCommand {
     LoopDecay {
         decay: f32,
     },
+    /// Copies the loop into a cell of a remix deck; the copy comes back through the queue of
+    /// what the processor no longer uses.
+    LoopCapture {
+        copy: Box<LoopCopy>,
+    },
     /// What the deck plays: its track, the input routed to it
     /// (`docs/behavior/live-input.md`) or its grid of samples (`docs/behavior/remix-deck.md`).
     DeckType {
@@ -765,6 +770,7 @@ pub struct Retired(
     pub Option<DeckTrack>,
     pub Option<Box<TrackMemory>>,
     pub Option<Box<Effect>>,
+    pub Option<Box<LoopCopy>>,
 );
 
 /// What changed in a deck that the control side keeps a copy of: each part is there when it
