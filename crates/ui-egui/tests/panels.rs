@@ -1985,10 +1985,10 @@ fn the_general_page_chooses_four_decks() {
 }
 
 /// The effect row of the four-deck layout holds units 1 and 2, in group mode as the M4 screen
-/// draws them and in single mode; no control covers another, in either language.
-/// `docs/behavior/effects.md`.
+/// draws them, in single mode and in pattern mode; no control covers another, in either
+/// language. `docs/behavior/effects.md`, `docs/behavior/pattern-player.md`.
 #[test]
-fn the_effect_row_shows_both_units_in_either_mode_without_overlaps() {
+fn the_effect_row_shows_both_units_in_each_mode_without_overlaps() {
     for layout in ["four-decks", "main"] {
         effect_row_in(state_named(layout));
     }
@@ -2060,6 +2060,46 @@ fn effect_row_in(group: State) {
             }
         }
     }
+}
+
+/// In pattern mode a step key toggles its own voice and step, and the pitch knob stands at its
+/// middle at 0 semitones and moves a semitone with each arrow. `docs/behavior/pattern-player.md`.
+#[test]
+fn the_pattern_controls_send_the_voice_the_step_and_whole_semitones() {
+    let mut state = state_named("four-decks");
+    state.scene.engine.effects.units[0].values.mode = UnitMode::Pattern;
+    let mut stage = Stage::new(&state);
+    let unit = platter_engine::FxUnit::ALL[0];
+    let steps: Vec<Control> = stage
+        .controls()
+        .into_iter()
+        .filter(|control| control.command == "fx.pattern.step.toggle")
+        .collect();
+    assert_eq!(steps.len(), 4 * 16);
+    // Drawn voice by voice, step by step: the second voice, its fifth step.
+    assert_eq!(
+        stage.click(steps[16 + 4].rect.center()),
+        vec![Action::Engine(Command::FxPatternStepToggle {
+            unit,
+            voice: 1,
+            step: 4,
+        })]
+    );
+    let pitch = stage
+        .controls()
+        .into_iter()
+        .find(|control| control.command == "fx.pattern.pitch.set")
+        .unwrap();
+    stage.click(pitch.rect.center());
+    let actions = stage.key(egui::Key::ArrowUp, Modifiers::NONE);
+    let semitones = actions.iter().find_map(|action| match action {
+        Action::Engine(Command::FxPatternPitchSet { semitones, .. }) => Some(*semitones),
+        _ => None,
+    });
+    let Some(semitones) = semitones else {
+        panic!("{actions:?}");
+    };
+    assert!((semitones - 1.0).abs() < 1e-9, "{semitones}");
 }
 
 /// The master column of the four-deck mixer has the Limiter key under the level knob and

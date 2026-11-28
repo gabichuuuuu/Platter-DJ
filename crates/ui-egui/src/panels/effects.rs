@@ -26,6 +26,9 @@ const SLOT_STEP: f32 = 124.0;
 const SELECTOR: egui::Vec2 = egui::vec2(74.0, 20.0);
 const ON_KEY: egui::Vec2 = egui::vec2(74.0, 18.0);
 const COLUMN: f32 = 52.0;
+/// The column of the dry/wet knob, or of the volume in pattern mode, starts where the mode
+/// select of the header ends: the knob, centred in it, stands 8px from the select.
+const DRY_WET_LEFT: f32 = PADDING + SELECTOR.x;
 /// With four units: the width of the shortened title and the keys that switch the unit.
 const SWITCH_TITLE: f32 = 20.0;
 const SWITCH_KEY: egui::Vec2 = egui::vec2(20.0, 16.0);
@@ -214,7 +217,7 @@ fn unit(cx: &mut Cx<'_>, panel: Rect, unit: FxUnit, view: &View<'_>) {
         let label = texts.get("effects.volume");
         labelled_knob(
             cx,
-            at(84.0, 11.0),
+            at(DRY_WET_LEFT, 11.0),
             id(("fx-pattern-volume", salt)),
             KnobCell {
                 label: label.to_owned(),
@@ -225,13 +228,14 @@ fn unit(cx: &mut Cx<'_>, panel: Rect, unit: FxUnit, view: &View<'_>) {
                 position: f64::from(controls.values.pattern.volume),
                 default: f64::from(PatternSettings::default().volume),
                 enabled: true,
+                semitones: false,
             },
             |level| Command::FxPatternVolumeSet { unit, level }.into(),
         );
     } else {
         labelled_knob(
             cx,
-            at(84.0, 11.0),
+            at(DRY_WET_LEFT, 11.0),
             id(("fx-dry-wet", salt)),
             KnobCell {
                 label: texts.get("effects.dry_wet").to_owned(),
@@ -239,6 +243,7 @@ fn unit(cx: &mut Cx<'_>, panel: Rect, unit: FxUnit, view: &View<'_>) {
                 position: f64::from(controls.values.dry_wet),
                 default: f64::from(platter_dsp::effects::unit::DEFAULT_DRY_WET),
                 enabled: true,
+                semitones: false,
             },
             |position| Command::FxUnitDryWetSet { unit, position }.into(),
         );
@@ -258,7 +263,18 @@ struct KnobCell {
     position: f64,
     default: f64,
     enabled: bool,
+    /// The knob sets semitones either way from its middle: it has a centre detent, and its
+    /// keys step a semitone.
+    semitones: bool,
 }
+
+/// The keys of a knob of ±12 semitones: a semitone, a tenth of one with Shift, four with Page
+/// Up and Page Down.
+const SEMITONE_STEPS: Steps = Steps {
+    small: 1.0 / 24.0,
+    fine: 0.1 / 24.0,
+    large: 4.0 / 24.0,
+};
 
 fn labelled_knob(
     cx: &mut Cx<'_>,
@@ -315,11 +331,15 @@ fn knob(
                 name: &cell.name,
                 position: cell.position,
                 default: cell.default,
-                steps: Steps::PERCENT,
+                steps: if cell.semitones {
+                    SEMITONE_STEPS
+                } else {
+                    Steps::PERCENT
+                },
                 enabled: cell.enabled,
             },
             size: KNOB,
-            centre_detent: false,
+            centre_detent: cell.semitones,
             hide_arc: false,
         },
         make,
@@ -402,6 +422,7 @@ fn group(cx: &mut Cx<'_>, panel: Rect, unit: FxUnit, controls: &UnitControls) {
                 position: f64::from(values.amount),
                 default: f64::from(platter_dsp::effects::DEFAULT_AMOUNT),
                 enabled: kind.is_some(),
+                semitones: false,
             },
             |position| {
                 Command::FxSlotAmountSet {
@@ -532,6 +553,7 @@ fn single(cx: &mut Cx<'_>, panel: Rect, unit: FxUnit, controls: &UnitControls) {
                 position: f64::from(values.controls.knobs[knob_index]),
                 default: f64::from(defaults.knobs[knob_index]),
                 enabled: kind.is_some(),
+                semitones: false,
             },
             |position| {
                 Command::FxSingleKnobSet {
@@ -730,6 +752,7 @@ fn pattern(cx: &mut Cx<'_>, panel: Rect, unit: FxUnit, controls: &UnitControls) 
                 position,
                 default,
                 enabled: true,
+                semitones: index == 0,
             },
             move |position| {
                 match index {
