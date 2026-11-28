@@ -807,8 +807,8 @@ fn cell_menu(
     }
 }
 
-/// Mute, punch and Stop; the effect send, the cue and the filter bar; the volume bar of the
-/// slot under them.
+/// Mute, punch and Stop; the effect send, the cue, key lock and the filter bar; the volume
+/// bar of the slot under them.
 fn strip(cx: &mut Cx<'_>, rect: Rect, deck: DeckId, remix: &RemixSnapshot, slot: usize) {
     let theme = cx.theme;
     let texts = cx.texts;
@@ -895,9 +895,22 @@ fn strip(cx: &mut Cx<'_>, rect: Rect, deck: DeckId, remix: &RemixSnapshot, slot:
         spec,
         Press::Click(Command::RemixSlotCueToggle { deck, slot }.into()),
     );
+    let lock_name = texts.format("remix.key_lock_name", &values);
+    let spec = KeySpec::icon(Glyph::Lock, 12.0, &lock_name)
+        .lit(remix.key_lock[slot].then_some(color.text_primary));
+    key::key(
+        cx,
+        Rect::from_min_size(
+            egui::pos2(rect.left() + 2.0 * (STRIP_KEY + gap), second),
+            egui::vec2(STRIP_KEY, KEY_HEIGHT),
+        ),
+        id(("remix-key-lock", deck.index(), slot)),
+        spec,
+        Press::Click(Command::RemixSlotKeyLockToggle { deck, slot }.into()),
+    );
     let filter_area = Rect::from_min_max(
         egui::pos2(
-            rect.left() + 2.0 * (STRIP_KEY + gap) + gap,
+            rect.left() + 3.0 * (STRIP_KEY + gap) + gap,
             second + (KEY_HEIGHT - BAR_HEIGHT) / 2.0,
         ),
         egui::pos2(rect.right(), second + (KEY_HEIGHT + BAR_HEIGHT) / 2.0),

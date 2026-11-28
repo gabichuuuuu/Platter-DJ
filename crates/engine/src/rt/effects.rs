@@ -306,7 +306,8 @@ impl Effects {
 /// has room for every swap in flight; were it full, leaking is the only way to keep the audio
 /// thread from freeing memory.
 fn retire(effect: Option<Box<platter_dsp::effects::Effect>>, retired: &mut Producer<Retired>) {
-    if let Err(rtrb::PushError::Full(item)) = retired.push(Retired(None, None, effect, None)) {
+    if let Err(rtrb::PushError::Full(item)) = retired.push(Retired(None, None, effect, None, None))
+    {
         std::mem::forget(item);
     }
 }

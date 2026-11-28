@@ -439,6 +439,11 @@ pub enum Command {
         deck: DeckId,
         slot: usize,
     },
+    /// The cells of the slot keep their pitch whatever the tempo they play at.
+    RemixSlotKeyLockToggle {
+        deck: DeckId,
+        slot: usize,
+    },
     RemixCellModeSet {
         deck: DeckId,
         at: CellId,
@@ -1609,6 +1614,11 @@ pub const SPECS: &[CommandSpec] = &[
     CommandSpec {
         id: "remix.slot.punch.toggle",
         label: "Punch mode of a slot",
+        params: &[DECK, REMIX_SLOT],
+    },
+    CommandSpec {
+        id: "remix.slot.keylock.toggle",
+        label: "Key lock of a slot",
         params: &[DECK, REMIX_SLOT],
     },
     CommandSpec {
@@ -2956,6 +2966,10 @@ impl Command {
                 deck: read.deck()?,
                 slot: read.index("slot", REMIX_SLOTS)?,
             },
+            "remix.slot.keylock.toggle" => Self::RemixSlotKeyLockToggle {
+                deck: read.deck()?,
+                slot: read.index("slot", REMIX_SLOTS)?,
+            },
             "remix.cell.mode.set" => Self::RemixCellModeSet {
                 deck: read.deck()?,
                 at: read.cell()?,
@@ -3201,6 +3215,7 @@ impl Command {
             Self::RemixOneShotQuantizeToggle => "remix.one_shot_quantize.toggle",
             Self::RemixAutogainToggle => "remix.autogain.toggle",
             Self::RemixSlotPunchToggle { .. } => "remix.slot.punch.toggle",
+            Self::RemixSlotKeyLockToggle { .. } => "remix.slot.keylock.toggle",
             Self::RemixCellBpmSet { .. } => "remix.cell.bpm.set",
             Self::RemixCellBpmClear { .. } => "remix.cell.bpm.clear",
             Self::RemixCellGainSet { .. } => "remix.cell.gain.set",

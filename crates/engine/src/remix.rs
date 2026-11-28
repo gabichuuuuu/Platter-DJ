@@ -12,6 +12,7 @@ use platter_decode::{decode_file, probe_file};
 use crate::analyser::{Analyser, TrackAnalysis};
 use crate::control::TrackInfo;
 use crate::rt::{CELLS, CellId, CellMode, CellSettings, MAX_SAMPLE_SECONDS, SLOTS, TrackAudio};
+use crate::stretch_pool::Parts;
 use crate::wav::WavWriter;
 
 /// A cell that holds a sample, as the snapshot shows it.
@@ -84,6 +85,8 @@ pub struct RemixSnapshot {
     pub cue: [bool; SLOTS],
     /// A new loop of the slot starts where the one before had reached.
     pub punch: [bool; SLOTS],
+    /// The slot keeps the pitch of its cells whatever the tempo they play at.
+    pub key_lock: [bool; SLOTS],
     /// Beats of the boundary; none starts the cells at once.
     pub quantize: Option<u32>,
 }
@@ -101,6 +104,7 @@ impl Default for RemixSnapshot {
             fx_send: [false; SLOTS],
             cue: [false; SLOTS],
             punch: [false; SLOTS],
+            key_lock: [false; SLOTS],
             quantize: Some(1),
         }
     }
@@ -112,9 +116,37 @@ impl Default for RemixSnapshot {
 pub(crate) struct RemixControl {
     pub(crate) shown: RemixSnapshot,
     pub(crate) generations: [[u64; CELLS]; SLOTS],
+    /// The sample of each cell, for the stretch of its slot once key lock gives it one.
+    pub(crate) audio: [[Option<TrackAudio>; CELLS]; SLOTS],
+    /// The samples the stretch of each slot reads, on its worker; none until key lock is first
+    /// turned on in the slot.
+    pub(crate) parts: [Option<Parts>; SLOTS],
+    /// Cells whose sample the worker had no room for yet.
+    pub(crate) unsent: [[bool; CELLS]; SLOTS],
 }
 
 impl RemixControl {
+    /// Hands the stretch of the slot of `at` the sample its cell holds now.
+    pub(crate) fn feed(&mut self, at: CellId) {
+        if let Some(parts) = &mut self.parts[at.slot] {
+            let sent = parts.set(at.cell, self.audio[at.slot][at.cell].clone());
+            self.unsent[at.slot][at.cell] = !sent;
+        }
+    }
+
+    /// Sends again the samples a worker had no room for.
+    pub(crate) fn feed_unsent(&mut self) {
+        for slot in 0..SLOTS {
+            for cell in 0..CELLS {
+                if self.unsent[slot][cell]
+                    && let Some(at) = CellId::new(slot, cell)
+                {
+                    self.feed(at);
+                }
+            }
+        }
+    }
+
     pub(crate) fn cell(&mut self, at: CellId) -> Option<&mut CellInfo> {
         self.shown.cells[at.slot][at.cell].as_mut()
     }

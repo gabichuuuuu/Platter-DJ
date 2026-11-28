@@ -1167,6 +1167,61 @@ fn the_commands_parse_their_parameters() {
     assert!(restore("0", "latch", "backward").is_err());
 }
 
+/// The largest step between two neighbouring samples.
+fn largest_step(left: &[f32]) -> f32 {
+    left.windows(2)
+        .map(|pair| (pair[1] - pair[0]).abs())
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn with_key_lock_a_slot_keeps_the_pitch_of_a_loop_played_faster() {
+    let mut rig = remix_rig();
+    rig.engine.set_key_lock_pumped();
+    load(
+        &mut rig,
+        cell(0, 0),
+        sample_file("keylock", &sine(440.0, 1.0)),
+    );
+    // At 120 BPM on the clock a cell of 100 BPM plays 1.2 times faster: 528 Hz without key lock.
+    rig.send(Command::RemixCellBpmSet {
+        deck: A,
+        at: cell(0, 0),
+        bpm: Bpm::new(100.0).unwrap(),
+    });
+    trigger(&mut rig, cell(0, 0));
+    rig.run(0.6);
+    let plain = rig.run(0.5);
+    assert!(
+        amplitude(&plain, 528.0) > 0.4,
+        "{}",
+        amplitude(&plain, 528.0)
+    );
+
+    rig.send(Command::RemixSlotKeyLockToggle { deck: A, slot: 0 });
+    assert!(rig.engine.snapshot().decks[0].remix.key_lock[0]);
+    // The stretch takes the cell that starts.
+    trigger(&mut rig, cell(0, 0));
+    rig.run(0.6);
+    // Two seconds cross the end of the loop of 0.83 s twice, with no seek and no click.
+    let locked = rig.run(2.0);
+    for part in locked.chunks(24_000) {
+        assert!(amplitude(part, 440.0) > 0.4, "{}", amplitude(part, 440.0));
+        assert!(amplitude(part, 528.0) < 0.05, "{}", amplitude(part, 528.0));
+    }
+    // A sine of 0.5 at 440 Hz moves by at most 0.029 from one sample to the next.
+    assert!(largest_step(&locked) < 0.04, "{}", largest_step(&locked));
+
+    rig.send(Command::RemixSlotKeyLockToggle { deck: A, slot: 0 });
+    rig.run(0.2);
+    let again = rig.run(0.5);
+    assert!(
+        amplitude(&again, 528.0) > 0.4,
+        "{}",
+        amplitude(&again, 528.0)
+    );
+}
+
 /// A loop at `hz` playing in slot 1 of a remix deck.
 fn slot_rig(name: &str, hz: f64) -> Rig {
     let mut rig = remix_rig();

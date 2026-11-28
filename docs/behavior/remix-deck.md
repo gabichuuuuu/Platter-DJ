@@ -10,7 +10,7 @@ thread, and why the first version leaves parts out, is in `docs/decisions/0042-r
 Sections of the public manual, read on 22 November 2026:
 
 - *Overview*, section *Decks and Deck Types* and section *Remix Deck*, with *Advanced Panel on the
-  Remix Deck*
+  Remix Deck* (*Remix Deck* again on 28 November 2026, for the key lock of a slot)
 - *Advanced Usage Tutorials*, section *Working with Remix Decks* and section *Creating Remix Sets*
 - *Preferences*, section *Remix Decks page*
 - *Global Concepts*, section *Tempo Master and Tempo Master Assignment*
@@ -155,6 +155,7 @@ Every action is a command:
 | `remix.one_shot_quantize.toggle` | One-shots of every remix deck start at once, or on the quantize again |
 | `remix.autogain.toggle` | Samples loaded from now on get the gain of autogain, or keep 0 dB |
 | `remix.slot.punch.toggle` | Switches the punch mode of the slot |
+| `remix.slot.keylock.toggle` | Switches the key lock of the slot |
 | `remix.quantize.set` | `beats` `none`, `1`, `2`, `4`, `8` or `16` |
 | `remix.page.set` | `page` 1 to 4: the four cells of each slot the face shows; kept for the session |
 | `remix.set.name` | `deck`: opens the field that names the set to save |
@@ -217,8 +218,18 @@ the set loads.
   deck that is the tempo master drives. A remix deck is never the tempo master.
 - **No transport.** A triggered cell plays: the deck has no play key to switch on first, which the
   manual makes optional with a preference.
-- **Speed follows the tempo, and so does the pitch.** There is no key lock in a slot and no pitch per
-  cell yet.
+- **Key lock of a slot.** The manual, *Overview*, *Remix Deck* (read again 28 Nov 2026), gives each
+  slot a key lock that separates the key of its cells from their speed and that has to be on to set
+  the pitch of a cell; off, the pitch follows the tempo of the deck. `remix.slot.keylock.toggle`
+  plays the cells of the slot through one stretch (`docs/decisions/0050-remix-slot-key-lock.md`),
+  which keeps their pitch at any tempo. A cell that starts plays at the pitch of its speed for its
+  first 32 ms, while the stretch gets ready, and then crossfades into it, as a deck after a jump
+  (`docs/behavior/keylock.md`); a loop goes round without that bridge. A cell that stops fades out
+  what the stretch goes on to play. Key lock needs the key lock threads of the Audio page: without
+  them the key turns on and the cells keep the pitch of their speed. It starts off in every slot
+  and is not part of a set.
+- **No pitch per cell yet.** The pitch of a cell in semitones, which the manual sets under key lock,
+  comes later.
 - **The effect send starts off.** The manual gives each slot a send to the effect units and does
   not say how it starts. Platter keeps a slot out of the effects until its FX key is on, so an
   effect switched on for a track does not reach a sample by surprise; before this key existed every

@@ -5,7 +5,7 @@
 
 use platter_core::SampleRate;
 use platter_dsp::Frame;
-use platter_dsp::stretch::Stretch;
+use platter_dsp::stretch::{Source, Stretch};
 use timestretch::{
     Backend, OutputStamp, Parameters, PitchRatio, PreparedSession, ProcessStatus, RatioConstraint,
     SessionConfig, SourceAccess, StreamSession, TempoRate,
@@ -46,7 +46,14 @@ pub struct TrackStretch {
     commands: u64,
     /// The session failed or the track ended: nothing more comes out until a seek.
     stopped: bool,
+    /// For the stretch of the samples of a slot, the sample it plays and the frames of it
+    /// handed to the session; `None` for the stretch of one track.
+    sample: Option<(Source, Vec<f32>)>,
 }
+
+/// Frames of a sample read for the session at once, before it asks for more: the size of the
+/// chunks it asks for.
+const FEED_FRAMES: usize = 2048;
 
 impl TrackStretch {
     /// The stretch of a track of `frames` frames at `track_rate`, played at `engine_rate`.
@@ -66,7 +73,41 @@ impl TrackStretch {
         })
         .ok()?
         .activate();
-        Some(Self {
+        Some(Self::with_session(session, None))
+    }
+
+    /// The stretch of the samples of a slot of a remix deck, one at a time: the session reads
+    /// a source without an end at the rate of the engine, which [`Stretch::choose`] makes of the
+    /// sample that plays, a loop repeating without a seek at its end. It runs on a worker of
+    /// the key lock, never on the audio thread.
+    pub fn for_samples(engine_rate: SampleRate) -> Option<Self> {
+        let session = PreparedSession::new(SessionConfig {
+            channels: 2,
+            source_sample_rate: engine_rate.hz(),
+            output_sample_rate: engine_rate.hz(),
+            backend: Backend::Portable,
+            source_access: SourceAccess::Seekable,
+            source_frames: None,
+            parameters: parameters(1.0, 1.0)?,
+            max_inflight_frames: 65_536,
+            ..SessionConfig::default()
+        })
+        .ok()?
+        .activate();
+        let source = Source {
+            part: 0,
+            looped: false,
+            reverse: false,
+            rate_ratio: 1.0,
+        };
+        Some(Self::with_session(
+            session,
+            Some((source, Vec::with_capacity(FEED_FRAMES * 2))),
+        ))
+    }
+
+    fn with_session(session: StreamSession, sample: Option<(Source, Vec<f32>)>) -> Self {
+        Self {
             session,
             chunk: [0.0; CHUNK * 2],
             stamp: OutputStamp::default(),
@@ -76,7 +117,8 @@ impl TrackStretch {
             position_error: 0.0,
             commands: 0,
             stopped: true,
-        })
+            sample,
+        }
     }
 
     /// One step of the session, feeding it from the track when it asks.
@@ -85,6 +127,10 @@ impl TrackStretch {
         match report.status {
             ProcessStatus::NeedSource => {
                 let fed = self.session.source_request().and_then(|request| {
+                    if let Some((source, feed)) = &mut self.sample {
+                        read_sample(track, *source, request.start_frame, request.frames, feed);
+                        return self.session.supply(request, feed).ok();
+                    }
                     let start = usize::try_from(request.start_frame).ok()?.checked_mul(2)?;
                     let end = start.checked_add(request.frames.checked_mul(2)?)?;
                     let samples = track.get(start..end)?;
@@ -206,6 +252,52 @@ impl Stretch for TrackStretch {
         self.session.acknowledge(receipt).ok()?;
         let frame = [self.chunk[index * 2], self.chunk[index * 2 + 1]];
         Some((frame, self.session.position() - self.position_error))
+    }
+
+    fn choose(&mut self, source: Source) {
+        if let Some((chosen, _)) = &mut self.sample
+            && source.rate_ratio.is_finite()
+            && source.rate_ratio > 0.0
+        {
+            *chosen = source;
+        }
+    }
+}
+
+/// Fills `feed` with `frames` frames of the source the session reads from `start`: frames of
+/// the output, each `rate_ratio` frames of the sample on, interpolated between its two
+/// neighbours. A loop wraps around, a sample read backwards starts at its end, and a sample
+/// that is not a loop is silent past its end.
+fn read_sample(track: &[f32], source: Source, start: u64, frames: usize, feed: &mut Vec<f32>) {
+    feed.clear();
+    let length = track.len() / 2;
+    let end = length as f64;
+    for index in 0..frames as u64 {
+        let mut at = (start + index) as f64 * source.rate_ratio;
+        if length < 2 || (!source.looped && at > end - 1.0) {
+            feed.extend_from_slice(&[0.0, 0.0]);
+            continue;
+        }
+        if source.looped {
+            at = at.rem_euclid(end);
+        }
+        if source.reverse {
+            at = (end - 1.0 - at).max(0.0);
+        }
+        let first = at.floor() as usize;
+        let second = if first + 1 < length {
+            first + 1
+        } else if source.looped {
+            0
+        } else {
+            first
+        };
+        let fraction = (at - at.floor()) as f32;
+        for side in 0..2 {
+            let a = track.get(first * 2 + side).copied().unwrap_or(0.0);
+            let b = track.get(second * 2 + side).copied().unwrap_or(0.0);
+            feed.push(a + (b - a) * fraction);
+        }
     }
 }
 

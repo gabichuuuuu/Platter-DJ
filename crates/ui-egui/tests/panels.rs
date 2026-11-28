@@ -2800,6 +2800,7 @@ fn a_remix_deck_shows_its_grid_in_the_place_of_the_track_controls() {
         for command in [
             "remix.slot.mute.toggle",
             "remix.slot.punch.toggle",
+            "remix.slot.keylock.toggle",
             "remix.slot.stop",
             "remix.slot.volume.set",
             "remix.slot.fx_send.toggle",

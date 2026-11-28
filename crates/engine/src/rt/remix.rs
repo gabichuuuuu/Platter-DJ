@@ -10,8 +10,10 @@ use platter_core::SampleRate;
 use platter_dsp::Frame;
 use platter_dsp::filter::OneKnobFilter;
 use platter_dsp::smooth::Smoothed;
+use platter_dsp::stretch::Source;
 use rtrb::Producer;
 
+use super::lock::{KeyLock, Stretcher};
 use super::{DeckTrack, Retired, TrackAudio};
 
 pub const SLOTS: usize = 4;
@@ -102,6 +104,13 @@ struct Voice {
     cell: usize,
     /// Play position in frames of the sample.
     position: f64,
+    /// Under key lock, frames of the output at the speed of the sample played since its
+    /// beginning, counted on through the passes of a loop: the frames of the stretch.
+    played: f64,
+    /// The speed of the cell against its own, last played: what the stretch plays at.
+    tempo: f64,
+    /// It fades out what the stretch of its slot went on to play when it stopped.
+    tail: bool,
     gain: Smoothed,
     /// The sample of a cell that was loaded again or cleared while this voice played: it is
     /// retired when the fade ends.
@@ -137,6 +146,9 @@ struct Slot {
     /// The beat the latest cell of the slot started on, while the slot plays: what a punched
     /// cell counts its place from.
     timeline: Option<f64>,
+    /// Key lock of the slot: the cell that plays goes through one stretch, which takes the
+    /// sample of each cell that starts.
+    lock: KeyLock,
 }
 
 /// A frame of the grid: what goes through the effects of the channel, what goes around them,
@@ -179,6 +191,7 @@ impl RemixPlayer {
             cue: Smoothed::new(0.0, rate, FADE_MS),
             punch: false,
             timeline: None,
+            lock: KeyLock::new(rate.as_f64()),
         };
         Self {
             slots: std::array::from_fn(slot),
@@ -331,6 +344,33 @@ impl RemixPlayer {
         }
     }
 
+    pub(super) fn set_key_lock(&mut self, slot: usize, on: bool) {
+        if let Some(slot) = self.slots.get_mut(slot)
+            && slot.lock.is_on() != on
+        {
+            slot.lock.toggle();
+        }
+    }
+
+    /// Puts in the stretch of a slot; the one before goes back through `retired`, or the mark
+    /// of a swap that freed nothing.
+    pub(super) fn set_stretch(
+        &mut self,
+        slot: usize,
+        stretch: Option<Stretcher>,
+        retired: &mut Producer<Retired>,
+    ) {
+        let earlier = match self.slots.get_mut(slot) {
+            Some(slot) => slot.lock.replace(stretch),
+            None => stretch,
+        };
+        if let Err(rtrb::PushError::Full(item)) =
+            retired.push(Retired(None, None, None, None, earlier))
+        {
+            std::mem::forget(item);
+        }
+    }
+
     /// The key of a cell is released: a cell in gate mode stops at once, or does not start.
     pub(super) fn release(&mut self, at: CellId, retired: &mut Producer<Retired>) {
         let Some(slot) = self.slots.get_mut(at.slot) else {
@@ -408,9 +448,33 @@ impl RemixPlayer {
                 if !slot.punch || slot.timeline.is_none() {
                     slot.timeline = Some(beat);
                 }
+                let mut played = 0.0;
+                if let Some(cell) = slot.cells.get(waiting.cell)
+                    && let Some(audio) = &cell.audio
+                {
+                    let rate_ratio = audio.rate().as_f64() / engine_rate;
+                    let end = audio.frames() as f64;
+                    let along = if cell.settings.reverse {
+                        end - 1.0 - position
+                    } else {
+                        position
+                    };
+                    played = along.max(0.0) / rate_ratio;
+                    slot.lock.choose(Source {
+                        part: waiting.cell,
+                        looped: cell.settings.mode == CellMode::Loop,
+                        reverse: cell.settings.reverse,
+                        rate_ratio,
+                    });
+                }
+                // The stretch starts again with the new cell, from where it starts.
+                slot.lock.start_at(played);
                 slot.playing = Some(Voice {
                     cell: waiting.cell,
                     position,
+                    played,
+                    tempo: 1.0,
+                    tail: false,
                     gain: Smoothed::new(1.0, rate, FADE_MS),
                     owned: None,
                 });
@@ -427,7 +491,15 @@ impl RemixPlayer {
             let cells = &slot.cells;
             let mut ended = false;
             if let Some(voice) = &mut slot.playing {
-                ended = play(voice, cells, bpm, engine_rate, &mut sum);
+                // Also with key lock off: the stretch fades out under the plain read.
+                ended = play(
+                    voice,
+                    cells,
+                    bpm,
+                    engine_rate,
+                    Some(&mut slot.lock),
+                    &mut sum,
+                );
             }
             if ended {
                 slot.playing = None;
@@ -435,7 +507,8 @@ impl RemixPlayer {
             }
             let mut faded = false;
             if let Some(voice) = &mut slot.fading {
-                faded = play(voice, cells, bpm, engine_rate, &mut sum)
+                let tail = voice.tail.then_some(&mut slot.lock);
+                faded = fade(voice, cells, bpm, engine_rate, tail, &mut sum)
                     || (voice.gain.target() == 0.0 && voice.gain.is_settled());
             }
             if faded && let Some(voice) = slot.fading.take() {
@@ -473,6 +546,10 @@ fn fade_out(slot: &mut Slot, retired: &mut Producer<Retired>) {
         return;
     };
     voice.gain.set(0.0);
+    // While the stretch plays, the voice fades out what it goes on to play, not the plain read
+    // at another pitch; otherwise there is no tail and the plain read fades.
+    voice.tail = true;
+    slot.lock.turn_back(&[], voice.tempo);
     if let Some(earlier) = slot.fading.replace(voice) {
         finish(earlier, retired);
     }
@@ -480,10 +557,14 @@ fn fade_out(slot: &mut Slot, retired: &mut Producer<Retired>) {
 
 /// Frames of the sample a voice moves per frame of the output.
 fn speed(audio: &TrackAudio, settings: CellSettings, bpm: f64, engine_rate: f64) -> f64 {
-    let step = audio.rate().as_f64() / engine_rate;
+    audio.rate().as_f64() / engine_rate * tempo(settings, bpm)
+}
+
+/// The speed of a cell against its own: the tempo of the clock over the tempo of the cell.
+fn tempo(settings: CellSettings, bpm: f64) -> f64 {
     match settings.bpm {
-        Some(own) if own > 0.0 && bpm.is_finite() && bpm > 0.0 => step * bpm / own,
-        _ => step,
+        Some(own) if own > 0.0 && bpm.is_finite() && bpm > 0.0 => bpm / own,
+        _ => 1.0,
     }
 }
 
@@ -525,12 +606,35 @@ fn finish(voice: Voice, retired: &mut Producer<Retired>) {
     }
 }
 
-/// Adds the next frame of a voice to `sum`; true when the voice has ended.
+/// Adds the next frame of a voice that fades out to `sum`, from the tail of the stretch of its
+/// slot while there is one; true when the voice has ended.
+fn fade(
+    voice: &mut Voice,
+    cells: &[Cell; CELLS],
+    bpm: f64,
+    engine_rate: f64,
+    tail: Option<&mut KeyLock>,
+    sum: &mut Frame,
+) -> bool {
+    let Some(frame) = tail.and_then(KeyLock::tail_frame) else {
+        voice.tail = false;
+        return play(voice, cells, bpm, engine_rate, None, sum);
+    };
+    let level = cells.get(voice.cell).map_or(0.0, |cell| cell.settings.gain);
+    let gain = voice.gain.advance() * level;
+    sum[0] += frame[0] * gain;
+    sum[1] += frame[1] * gain;
+    false
+}
+
+/// Adds the next frame of a voice to `sum`, through the stretch of `lock` while key lock plays
+/// it; true when the voice has ended.
 fn play(
     voice: &mut Voice,
     cells: &[Cell; CELLS],
     bpm: f64,
     engine_rate: f64,
+    lock: Option<&mut KeyLock>,
     sum: &mut Frame,
 ) -> bool {
     let Some(cell) = cells.get(voice.cell) else {
@@ -549,8 +653,27 @@ fn play(
     let fraction = (voice.position - index) as f32;
     let first = audio.frame(frame as i64);
     let second = audio.frame(((frame + 1) % frames) as i64);
-    sum[0] += (first[0] + (second[0] - first[0]) * fraction) * gain;
-    sum[1] += (first[1] + (second[1] - first[1]) * fraction) * gain;
+    let plain = [
+        first[0] + (second[0] - first[0]) * fraction,
+        first[1] + (second[1] - first[1]) * fraction,
+    ];
+    voice.tempo = tempo(cell.settings, bpm);
+    if let Some(lock) = lock {
+        let rate_ratio = audio.rate().as_f64() / engine_rate;
+        let end = frames as f64;
+        return locked(
+            voice,
+            cell.settings,
+            end,
+            rate_ratio,
+            lock,
+            plain,
+            gain,
+            sum,
+        );
+    }
+    sum[0] += plain[0] * gain;
+    sum[1] += plain[1] * gain;
     let step = speed(audio, cell.settings, bpm, engine_rate);
     let end = frames as f64;
     if cell.settings.reverse {
@@ -573,6 +696,47 @@ fn play(
     false
 }
 
+/// The frame of a voice under key lock: the stretch once it is ready, in a crossfade from the
+/// plain read `plain`, which plays alone while it gets ready. The place in the sample follows
+/// what the stretch plays, so the plain read stays where the stretch is.
+#[allow(clippy::too_many_arguments)]
+fn locked(
+    voice: &mut Voice,
+    settings: CellSettings,
+    end: f64,
+    rate_ratio: f64,
+    lock: &mut KeyLock,
+    plain: Frame,
+    gain: f32,
+    sum: &mut Frame,
+) -> bool {
+    let tempo = voice.tempo;
+    let mut out = plain;
+    let mut played = voice.played + tempo;
+    if let Some(locked) = lock.play(&[], voice.played, tempo, tempo) {
+        for side in 0..2 {
+            out[side] = plain[side] * (1.0 - locked.level) + locked.frame[side] * locked.level;
+        }
+        played = locked.position + tempo;
+    }
+    sum[0] += out[0] * gain;
+    sum[1] += out[1] * gain;
+    voice.played = played;
+    let mut along = played * rate_ratio;
+    if along >= end {
+        match settings.mode {
+            CellMode::Loop => along = along.rem_euclid(end),
+            CellMode::OneShot => return true,
+        }
+    }
+    voice.position = if settings.reverse {
+        (end - 1.0 - along).max(0.0)
+    } else {
+        along
+    };
+    false
+}
+
 fn retire(audio: Option<TrackAudio>, retired: &mut Producer<Retired>) {
     let track = audio.map(|audio| DeckTrack {
         audio,
@@ -581,7 +745,7 @@ fn retire(audio: Option<TrackAudio>, retired: &mut Producer<Retired>) {
         start: None,
         stems: None,
     });
-    if let Err(rtrb::PushError::Full(item)) = retired.push(Retired(track, None, None, None)) {
+    if let Err(rtrb::PushError::Full(item)) = retired.push(Retired(track, None, None, None, None)) {
         std::mem::forget(item);
     }
 }

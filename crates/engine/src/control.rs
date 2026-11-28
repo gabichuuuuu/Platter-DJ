@@ -1663,6 +1663,7 @@ impl Engine {
             | Command::RemixCellCapture { .. }
             | Command::RemixCellCaptureRecorder { .. }
             | Command::RemixSlotPunchToggle { .. }
+            | Command::RemixSlotKeyLockToggle { .. }
             | Command::RemixCellModeSet { .. }
             | Command::RemixCellBpmSet { .. }
             | Command::RemixCellBpmClear { .. }
@@ -1826,7 +1827,7 @@ impl Engine {
     /// Frees, on this thread, the audio the processor has stopped using.
     fn collect_retired(&mut self) {
         let mut copies = Vec::new();
-        while let Ok(rt::Retired(.., copy)) = self.ends.retired.pop() {
+        while let Ok(rt::Retired(_, _, _, copy, _)) = self.ends.retired.pop() {
             self.swaps_in_flight = self.swaps_in_flight.saturating_sub(1);
             copies.extend(copy);
         }
@@ -1881,6 +1882,14 @@ impl Engine {
                 let on = !self.decks[deck.index()].remix.shown.punch[slot];
                 self.send(RtCommand::RemixPunch { deck, slot, on })?;
                 self.decks[deck.index()].remix.shown.punch[slot] = on;
+            }
+            Command::RemixSlotKeyLockToggle { deck, slot } => {
+                let on = !self.decks[deck.index()].remix.shown.key_lock[slot];
+                if on && self.decks[deck.index()].remix.parts[slot].is_none() {
+                    self.give_slot_stretch(deck, slot)?;
+                }
+                self.send(RtCommand::RemixKeyLock { deck, slot, on })?;
+                self.decks[deck.index()].remix.shown.key_lock[slot] = on;
             }
             Command::RemixCellModeSet { deck, at, mode } => {
                 self.update_cell(deck, at, |cell| cell.mode = mode)?;
@@ -2083,6 +2092,34 @@ impl Engine {
         }
     }
 
+    /// Gives a slot the stretch its key lock plays the cells through, on a worker of key lock.
+    /// Without the workers, a preference of the Audio page, the slot has none and plays its
+    /// cells at the pitch of their speed: sixteen stretches do not fit on the audio thread.
+    fn give_slot_stretch(&mut self, deck: DeckId, slot: usize) -> Result<(), EngineError> {
+        let Some(pool) = self.stretch_pool.clone() else {
+            return Ok(());
+        };
+        let Some(stretch) = TrackStretch::for_samples(self.rate) else {
+            return Ok(());
+        };
+        let Some((remote, parts)) = pool.adopt_parts(Box::new(stretch), rt::CELLS) else {
+            return Ok(());
+        };
+        self.send_effect_swap(RtCommand::RemixStretch {
+            deck,
+            slot,
+            stretch: Some(Stretcher(Box::new(remote))),
+        })?;
+        let control = &mut self.decks[deck.index()].remix;
+        control.parts[slot] = Some(parts);
+        for cell in 0..rt::CELLS {
+            if let Some(at) = CellId::new(slot, cell) {
+                control.feed(at);
+            }
+        }
+        Ok(())
+    }
+
     /// Empties a cell, stopping it with the fade, and forgets a decode still running for it.
     /// An empty cell that loads nothing is left as it is.
     fn clear_cell(&mut self, deck: DeckId, at: CellId) -> Result<(), EngineError> {
@@ -2099,7 +2136,10 @@ impl Engine {
             audio: None,
             settings: CellSettings::default(),
         })?;
-        self.decks[deck.index()].remix.shown.cells[at.slot][at.cell] = None;
+        let control = &mut self.decks[deck.index()].remix;
+        control.shown.cells[at.slot][at.cell] = None;
+        control.audio[at.slot][at.cell] = None;
+        control.feed(at);
         Ok(())
     }
 
@@ -2162,6 +2202,7 @@ impl Engine {
             Err(message) => return failed(message),
         };
         let settings = sample.info.settings();
+        let audio = sample.audio.clone();
         if let Err(error) = self.send_effect_swap(RtCommand::RemixLoad {
             deck,
             at,
@@ -2170,7 +2211,10 @@ impl Engine {
         }) {
             return failed(error.to_string());
         }
-        self.decks[deck.index()].remix.shown.cells[at.slot][at.cell] = Some(sample.info);
+        let control = &mut self.decks[deck.index()].remix;
+        control.shown.cells[at.slot][at.cell] = Some(sample.info);
+        control.audio[at.slot][at.cell] = Some(audio);
+        control.feed(at);
         None
     }
 
@@ -2650,6 +2694,9 @@ impl Engine {
     /// what frees the audio of replaced tracks.
     pub fn poll(&mut self) -> Vec<Event> {
         self.collect_retired();
+        for deck in &mut self.decks {
+            deck.remix.feed_unsent();
+        }
         self.send_pending_analyses();
         self.take_reports();
         self.follow_fade_markers();
