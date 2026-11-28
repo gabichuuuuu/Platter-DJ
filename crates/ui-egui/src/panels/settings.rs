@@ -1715,12 +1715,13 @@ fn controllers_page(cx: &mut Cx<'_>, page: Rect, view: &View<'_>) {
         );
     }
 
-    // Its input, from the inputs of the system.
+    // Its input, from the MIDI inputs and then the HID devices of the system.
     top += 44.0;
     let control = setting(cx, page, top, "settings.midi_input");
     let inputs: Vec<Choice<'_>> = manager
         .inputs
         .iter()
+        .chain(&manager.hid_devices)
         .map(|label| Choice {
             label,
             enabled: true,
@@ -1730,9 +1731,11 @@ fn controllers_page(cx: &mut Cx<'_>, page: Rect, view: &View<'_>) {
         manager
             .inputs
             .iter()
+            .chain(&manager.hid_devices)
             .position(|input| *input == controller.input)
     });
     let input_names = manager.inputs.clone();
+    let midi_count = input_names.len();
     let chosen = index.unwrap_or(0);
     let input_rect = Rect::from_min_size(control.min, egui::vec2(240.0, tokens.size.button_h));
     choice::select(
@@ -1746,9 +1749,15 @@ fn controllers_page(cx: &mut Cx<'_>, page: Rect, view: &View<'_>) {
             enabled: controller.is_some() && !inputs.is_empty(),
         },
         move |input| {
-            AppCommand::MidiInputSet {
-                index: chosen,
-                input: input_names.get(input).cloned().unwrap_or_default(),
+            match input.checked_sub(midi_count) {
+                Some(device) => AppCommand::MidiHidSet {
+                    index: chosen,
+                    device,
+                },
+                None => AppCommand::MidiInputSet {
+                    index: chosen,
+                    input: input_names.get(input).cloned().unwrap_or_default(),
+                },
             }
             .into()
         },

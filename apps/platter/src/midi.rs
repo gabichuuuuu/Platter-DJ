@@ -11,7 +11,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use platter_control::{Arg, Emit, MAX_FILE_BYTES, Mapper, Mapping, MappingError};
-use platter_device_io::{Input, Messages, PortError};
+use platter_device_io::{HidDevice, HidError, HidInput, Input, Messages, PortError, Reports};
 use platter_engine::command::{Args, CommandError, ParamKind, Value};
 use platter_ui_egui::command::Action;
 
@@ -21,6 +21,8 @@ const QUEUE: usize = 256;
 /// Messages taken from one input in one frame. At 60 frames a second this is more than a
 /// cable carries, and it bounds the commands one frame sends to the engine.
 pub const PER_FRAME: usize = 64;
+/// Most HID devices the Controllers page offers; a system lists one per interface.
+pub const MAX_HID_DEVICES: usize = 64;
 /// Shortest time between two reports of lost messages in the log.
 const REPORT_EVERY: Duration = Duration::from_secs(10);
 
@@ -155,6 +157,48 @@ impl Translator {
             .filter_map(|emit| action_of(emit).ok())
             .collect()
     }
+
+    /// The actions of one input report of a HID device, as [`Self::actions`] does for a
+    /// message.
+    pub fn report_actions(&mut self, report: &[u8]) -> Vec<Action> {
+        self.mapper
+            .handle_report(report)
+            .iter()
+            .filter_map(|emit| action_of(emit).ok())
+            .collect()
+    }
+}
+
+/// How the controller manager names a HID device: its name, vendor and product, and the usage
+/// of the interface, since a controller often shows several.
+pub fn hid_label(device: &HidDevice) -> String {
+    format!(
+        "{} (HID {:04x}:{:04x}, {:04x}:{:04x})",
+        device.name, device.vendor, device.product, device.usage_page, device.usage
+    )
+}
+
+/// Why a controller could not be opened.
+#[derive(Debug)]
+pub enum OpenError {
+    Port(PortError),
+    Hid(HidError),
+}
+
+impl fmt::Display for OpenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Port(error) => write!(f, "MIDI: {error}"),
+            Self::Hid(error) => write!(f, "HID: {error}"),
+        }
+    }
+}
+
+/// What a controller reads: the messages of a MIDI input or the reports of a HID device.
+#[derive(Debug)]
+enum Source {
+    Midi(Input, Messages),
+    Hid(HidInput, Reports),
 }
 
 /// When to write the messages an input lost in the log.
@@ -184,8 +228,7 @@ impl LossReport {
 /// An open controller: its input, its mapping and what its log has said.
 #[derive(Debug)]
 pub struct Controller {
-    input: Input,
-    messages: Messages,
+    source: Source,
     translator: Translator,
     /// Commands the engine refused once; they are not written in the log again.
     refused: BTreeSet<&'static str>,
@@ -193,17 +236,28 @@ pub struct Controller {
 }
 
 impl Controller {
-    /// Opens the input `name` for a checked mapping. `wake` is called on the thread of the
-    /// port when a message arrives.
+    /// Opens the input of `entry`, its HID device or else its MIDI input, for a checked
+    /// mapping. `wake` is called on the thread that reads it when a message or a report
+    /// arrives.
     pub fn open(
-        name: &str,
+        entry: &crate::config::Controller,
         mapping: Mapping,
         wake: impl Fn() + Send + 'static,
-    ) -> Result<Self, PortError> {
-        let (input, messages) = platter_device_io::open(name, QUEUE, wake)?;
+    ) -> Result<Self, OpenError> {
+        let source = match &entry.hid {
+            Some(device) => {
+                let (input, reports) =
+                    platter_device_io::open_hid(device, QUEUE, wake).map_err(OpenError::Hid)?;
+                Source::Hid(input, reports)
+            }
+            None => {
+                let (input, messages) =
+                    platter_device_io::open(&entry.input, QUEUE, wake).map_err(OpenError::Port)?;
+                Source::Midi(input, messages)
+            }
+        };
         Ok(Self {
-            input,
-            messages,
+            source,
             translator: Translator::new(mapping),
             refused: BTreeSet::new(),
             losses: LossReport::default(),
@@ -211,7 +265,10 @@ impl Controller {
     }
 
     pub fn name(&self) -> &str {
-        self.input.name()
+        match &self.source {
+            Source::Midi(input, _) => input.name(),
+            Source::Hid(input, _) => &input.device().name,
+        }
     }
 
     /// The actions of the messages waiting now, at most [`PER_FRAME`] messages, how many
@@ -219,9 +276,19 @@ impl Controller {
     pub fn take(&mut self) -> (Vec<Action>, usize, bool) {
         let mut actions = Vec::new();
         let mut taken = 0;
-        for message in self.messages.take().take(PER_FRAME) {
-            actions.extend(self.translator.actions(message.bytes()));
-            taken += 1;
+        match &self.source {
+            Source::Midi(_, messages) => {
+                for message in messages.take().take(PER_FRAME) {
+                    actions.extend(self.translator.actions(message.bytes()));
+                    taken += 1;
+                }
+            }
+            Source::Hid(_, reports) => {
+                for report in reports.take().take(PER_FRAME) {
+                    actions.extend(self.translator.report_actions(&report));
+                    taken += 1;
+                }
+            }
         }
         (actions, taken, taken == PER_FRAME)
     }
@@ -229,11 +296,18 @@ impl Controller {
     /// The control of the last message waiting now that names one, for learn mode: the
     /// messages are taken without acting.
     pub fn take_learned(&mut self) -> Option<String> {
-        self.messages
-            .take()
-            .take(PER_FRAME)
-            .filter_map(|message| crate::manager::learned(message.bytes()))
-            .last()
+        match &self.source {
+            Source::Midi(_, messages) => messages
+                .take()
+                .take(PER_FRAME)
+                .filter_map(|message| crate::manager::learned(message.bytes()))
+                .last(),
+            // Learn mode does not read HID reports yet: they are taken without acting.
+            Source::Hid(_, reports) => {
+                reports.take().take(PER_FRAME).for_each(drop);
+                None
+            }
+        }
     }
 
     /// Whether a refusal of `command` by the engine is the first one, and so goes in the log.
@@ -243,7 +317,11 @@ impl Controller {
 
     /// The counts of lost messages to write in the log now, if any.
     pub fn losses(&mut self, now: Instant) -> Option<(u64, u64)> {
-        let (dropped, oversized) = (self.messages.dropped(), self.messages.oversized());
+        let (dropped, oversized) = match &self.source {
+            Source::Midi(_, messages) => (messages.dropped(), messages.oversized()),
+            // A report too long is cut, not lost.
+            Source::Hid(_, reports) => (reports.dropped(), 0),
+        };
         self.losses.due(dropped, oversized, now)
     }
 }
@@ -348,6 +426,37 @@ mod tests {
             [Action::App(AppCommand::SettingsClose)]
         );
         assert!(translator.actions(&[0x90, 41, 1]).is_empty());
+    }
+
+    /// `docs/behavior/hid-controllers.md`: the reports of a HID device go through the same
+    /// mapping as the messages of a MIDI input.
+    #[test]
+    fn reports_of_a_hid_device_become_actions() {
+        let mut translator = Translator::new(mapping(
+            "[[binding]]
+hid = \"bit 1 0 3\"
+command = \"deck.play_pause\"
+deck = \"a\"
+
+             [[binding]]
+hid = \"byte 1 1\"
+command = \"mixer.crossfader.set\"
+             param = \"position\"
+",
+        ));
+        assert_eq!(
+            translator.report_actions(&[1, 0b1000, 0]),
+            [Action::Engine(Command::DeckPlayPause { deck: DeckId::A })]
+        );
+        assert_eq!(
+            translator.report_actions(&[1, 0b1000, 255]),
+            [Action::Engine(Command::MixerCrossfaderSet {
+                position: 1.0
+            })]
+        );
+        // A report of another ID, and a MIDI message, act on none of the bindings.
+        assert!(translator.report_actions(&[2, 0, 0]).is_empty());
+        assert!(translator.actions(&[0x90, 36, 100]).is_empty());
     }
 
     #[test]
