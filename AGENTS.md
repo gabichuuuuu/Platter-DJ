@@ -135,7 +135,6 @@ interface thread.
   closes a unit of work.
 - One commit per logical unit, in Conventional Commits format with the crate as scope:
   `feat(dsp): add three-band EQ with kill`. The milestone goes in the body (`Milestone: M1`).
-- No `Co-Authored-By` lines and no mention of agents or tools in commits or pull requests.
 - Before each commit: `git status --short`, `git diff --stat`, `git diff --check`. Add explicit
   paths; never `git add -A`.
 - Changes reach `main` through pull requests, never by a direct push. A milestone is split into
