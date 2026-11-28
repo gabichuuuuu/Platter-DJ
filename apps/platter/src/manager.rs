@@ -51,7 +51,7 @@ impl Document {
         let learned: Vec<toml::Value> = self
             .bindings
             .iter()
-            .filter(|binding| binding.contains_key("midi"))
+            .filter(|binding| binding.contains_key("midi") || binding.contains_key("hid"))
             .cloned()
             .map(toml::Value::Table)
             .collect();
@@ -90,6 +90,29 @@ impl Document {
             return false;
         };
         binding.insert("midi".to_owned(), toml::Value::String(midi.to_owned()));
+        binding.remove("hid");
+        true
+    }
+
+    /// Gives the binding at `index` the part of a HID report that changed: the byte, for a
+    /// fader or an encoder, or the bit that went on, for a button. A change that turns no bit
+    /// on names no button.
+    pub fn learn_hid(&mut self, index: usize, change: HidChange) -> bool {
+        let Some(binding) = self.bindings.get_mut(index) else {
+            return false;
+        };
+        let moves = binding.contains_key("param")
+            || matches!(
+                binding.get("control").and_then(toml::Value::as_str),
+                Some("fader" | "encoder")
+            );
+        let control = match (moves, change.rising) {
+            (true, _) => format!("byte {} {}", change.report, change.byte),
+            (false, Some(bit)) => format!("bit {} {} {bit}", change.report, change.byte),
+            (false, None) => return false,
+        };
+        binding.insert("hid".to_owned(), toml::Value::String(control));
+        binding.remove("midi");
         true
     }
 
@@ -97,6 +120,7 @@ impl Document {
     pub fn duplicate(&mut self, index: usize) -> Option<usize> {
         let mut copy = self.bindings.get(index)?.clone();
         copy.remove("midi");
+        copy.remove("hid");
         self.bindings.insert(index + 1, copy);
         Some(index + 1)
     }
@@ -158,15 +182,18 @@ fn row_of(binding: &toml::Table) -> BindingRow {
         .get("hold")
         .and_then(toml::Value::as_bool)
         .unwrap_or(false);
-    let midi = text("midi").map(str::to_owned);
+    let midi = text("midi").or_else(|| text("hid")).map(str::to_owned);
     let control = match text("control") {
         Some("encoder") => ControlType::Encoder,
         Some("fader") => ControlType::Fader,
         Some("button") => button(hold),
-        // A control change is a fader unless it says otherwise; the pitch bend is one.
-        _ if midi
-            .as_deref()
-            .is_some_and(|midi| midi.starts_with("cc") || midi.starts_with("pitch")) =>
+        // A control change is a fader unless it says otherwise, and so are the pitch bend and
+        // a byte or a word of a HID report.
+        _ if midi.as_deref().is_some_and(|midi| {
+            ["cc", "pitch", "byte", "word"]
+                .iter()
+                .any(|kind| midi.starts_with(kind))
+        }) =>
         {
             ControlType::Fader
         }
@@ -201,6 +228,43 @@ fn button(hold: bool) -> ControlType {
     } else {
         ControlType::Button
     }
+}
+
+/// What changed in an input report of a HID device, for learn mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HidChange {
+    /// The report ID: the first byte of the report.
+    pub report: u8,
+    /// The first byte that changed, counted from 0 after the ID.
+    pub byte: usize,
+    /// The lowest bit of that byte that went on, if one did.
+    pub rising: Option<u8>,
+}
+
+/// The control a report names for learn mode, against the last report with the same ID:
+/// `docs/behavior/hid-controllers.md`, *Learn*. `None` when nothing after the ID changed.
+pub fn learned_hid(previous: &[u8], report: &[u8]) -> Option<HidChange> {
+    let (&id, data) = report.split_first()?;
+    let before = previous.get(1..).unwrap_or_default();
+    let (byte, (&now, was)) = data
+        .iter()
+        .zip(before.iter().copied().chain(std::iter::repeat(0)))
+        .enumerate()
+        .find(|(_, (now, was))| **now != *was)?;
+    let on = now & !was;
+    Some(HidChange {
+        report: id,
+        byte,
+        rising: (on != 0).then(|| on.trailing_zeros() as u8),
+    })
+}
+
+/// What learn mode found: a control of a MIDI message, as a mapping names it, or a change in
+/// a HID report.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Learned {
+    Midi(String),
+    Hid(HidChange),
 }
 
 /// The control a message comes from, as a mapping names it, for learn mode: a note going
@@ -273,6 +337,60 @@ when = ["1 = 1"]
         assert_eq!(rows[3].control, ControlType::Encoder);
         assert_eq!(rows[3].when, [(1, 1)]);
         assert_eq!(rows[3].midi.as_deref(), Some("cc 1 20"));
+    }
+
+    /// `docs/behavior/hid-controllers.md`, *Learn*.
+    #[test]
+    fn a_hid_report_names_the_bit_that_went_on_or_the_byte_that_moved() {
+        assert_eq!(
+            learned_hid(&[1, 0, 0b0001, 7], &[1, 0, 0b1001, 9]),
+            Some(HidChange {
+                report: 1,
+                byte: 1,
+                rising: Some(3)
+            })
+        );
+        // A bit that went off turns none on; a report as it was names nothing.
+        assert_eq!(
+            learned_hid(&[2, 0b100], &[2, 0]).map(|change| change.rising),
+            Some(None)
+        );
+        assert_eq!(learned_hid(&[2, 5, 6], &[2, 5, 6]), None);
+        // A longer report than the last one counts the new bytes from zero.
+        assert_eq!(
+            learned_hid(&[3], &[3, 0, 4]).map(|change| change.byte),
+            Some(1)
+        );
+        let mut document = Document::default();
+        let button = document.add(spec("deck.play_pause"), DeckId::B).unwrap();
+        let fader = document
+            .add(spec("mixer.crossfader.set"), DeckId::A)
+            .unwrap();
+        let moved = HidChange {
+            report: 1,
+            byte: 4,
+            rising: None,
+        };
+        assert!(!document.learn_hid(button, moved));
+        assert!(document.learn_hid(
+            button,
+            HidChange {
+                rising: Some(2),
+                ..moved
+            }
+        ));
+        assert!(document.learn_hid(fader, moved));
+        let rows = document.rows();
+        assert_eq!(rows[button].midi.as_deref(), Some("bit 1 4 2"));
+        assert_eq!(rows[fader].midi.as_deref(), Some("byte 1 4"));
+        assert_eq!(rows[fader].control, ControlType::Fader);
+        // The file keeps them, and the mapping reads them.
+        let text = document.to_text();
+        assert!(text.contains("hid = \"bit 1 4 2\""), "{text}");
+        assert!(document.mapping().is_ok());
+        // A MIDI control learned after takes the place of the HID one.
+        assert!(document.learn(button, "note 1 36"));
+        assert!(!document.to_text().contains("bit 1 4 2"));
     }
 
     #[test]
