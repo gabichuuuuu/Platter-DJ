@@ -46,14 +46,16 @@ pub struct Broadcast {
 
 impl Broadcast {
     /// Connects to `server` and sends the headers of a stream of stereo audio at `rate`, coded
-    /// at `kbps`. `timeout` bounds the connection and each write.
+    /// at `kbps`. `timeout` bounds the connection, the reply and each write; `cancelled` ends
+    /// the attempt before the request or the stream goes out ([`Source::connect`]).
     pub fn start(
         server: &Server,
         rate: u32,
         kbps: u32,
         timeout: Duration,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<Self, BroadcastError> {
-        let mut source = Source::connect(server, timeout)?;
+        let mut source = Source::connect(server, timeout, cancelled)?;
         let mut out = Vec::new();
         let stream = OpusStream::new(rate, kbps, serial(), &mut out)?;
         source.send(&out)?;

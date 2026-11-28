@@ -6,7 +6,7 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use platter_broadcast::{Broadcast, BroadcastError, Password, Server, SourceError};
 
@@ -65,7 +65,7 @@ fn sine(frames: usize) -> Vec<f32> {
 #[test]
 fn the_stream_goes_up_after_the_server_takes_it() {
     let (port, handle) = stand_in("HTTP/1.1 100 Continue\r\n\r\n", usize::MAX);
-    let mut broadcast = Broadcast::start(&server(port), 44_100, 128, TIMEOUT).unwrap();
+    let mut broadcast = Broadcast::start(&server(port), 44_100, 128, TIMEOUT, &|| false).unwrap();
     for block in sine(44_100).chunks(2 * 512) {
         broadcast.push(block).unwrap();
     }
@@ -84,7 +84,7 @@ fn the_stream_goes_up_after_the_server_takes_it() {
 #[test]
 fn a_wrong_password_is_told_apart() {
     let (port, handle) = stand_in("HTTP/1.1 401 Authentication Required\r\n\r\n", 0);
-    let error = Broadcast::start(&server(port), 48_000, 128, TIMEOUT).err();
+    let error = Broadcast::start(&server(port), 48_000, 128, TIMEOUT, &|| false).err();
     assert_eq!(
         error,
         Some(BroadcastError::Source(SourceError::WrongPassword))
@@ -95,7 +95,7 @@ fn a_wrong_password_is_told_apart() {
 #[test]
 fn a_busy_mount_gives_the_reason_of_the_server() {
     let (port, handle) = stand_in("HTTP/1.1 403 Mountpoint in use\r\n\r\n", 0);
-    let error = Broadcast::start(&server(port), 48_000, 128, TIMEOUT).err();
+    let error = Broadcast::start(&server(port), 48_000, 128, TIMEOUT, &|| false).err();
     assert_eq!(
         error.map(|error| error.to_string()),
         Some("the server refused the stream (403 Mountpoint in use)".to_owned())
@@ -108,7 +108,14 @@ fn a_server_that_does_not_answer_times_out() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     // The connection is taken by the system and the request read by nobody.
-    let error = Broadcast::start(&server(port), 48_000, 128, Duration::from_millis(300)).err();
+    let error = Broadcast::start(
+        &server(port),
+        48_000,
+        128,
+        Duration::from_millis(300),
+        &|| false,
+    )
+    .err();
     assert_eq!(error, Some(BroadcastError::Source(SourceError::TimedOut)));
     drop(listener);
 }
@@ -118,7 +125,7 @@ fn nobody_listening_is_told() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     drop(listener);
-    let error = Broadcast::start(&server(port), 48_000, 128, TIMEOUT).err();
+    let error = Broadcast::start(&server(port), 48_000, 128, TIMEOUT, &|| false).err();
     assert!(
         matches!(
             error,
@@ -133,7 +140,7 @@ fn nobody_listening_is_told() {
 #[test]
 fn a_lost_connection_ends_the_stream_with_an_error() {
     let (port, handle) = stand_in("HTTP/1.1 100 Continue\r\n\r\n", 0);
-    let mut broadcast = Broadcast::start(&server(port), 48_000, 128, TIMEOUT).unwrap();
+    let mut broadcast = Broadcast::start(&server(port), 48_000, 128, TIMEOUT, &|| false).unwrap();
     // The server has hung up; a write soon finds out.
     handle.join().unwrap();
     let audio = sine(4_800);
@@ -154,4 +161,62 @@ fn a_lost_connection_ends_the_stream_with_an_error() {
         ),
         "{failed:?}"
     );
+}
+
+#[test]
+fn a_server_that_answers_a_byte_at_a_time_still_times_out() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let dribbling = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        // Each byte comes well within the time of one read, but the reply never ends.
+        while socket.write_all(b"H").is_ok() {
+            thread::sleep(Duration::from_millis(50));
+        }
+    });
+    let started = Instant::now();
+    let error = Broadcast::start(
+        &server(port),
+        48_000,
+        128,
+        Duration::from_millis(400),
+        &|| false,
+    )
+    .err();
+    assert_eq!(error, Some(BroadcastError::Source(SourceError::TimedOut)));
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        started.elapsed()
+    );
+    dribbling.join().unwrap();
+}
+
+#[test]
+fn spaces_around_the_address_are_left_out() {
+    let (port, handle) = stand_in("HTTP/1.1 100 Continue\r\n\r\n", 0);
+    let mut spaced = server(port);
+    spaced.host = " 127.0.0.1 ".to_owned();
+    let broadcast = Broadcast::start(&spaced, 48_000, 128, TIMEOUT, &|| false);
+    assert!(broadcast.is_ok(), "{:?}", broadcast.err());
+    drop(broadcast);
+    let (head, _) = handle.join().unwrap();
+    assert!(head.contains("Host: 127.0.0.1:"), "{head}");
+}
+
+#[test]
+fn a_stop_before_the_server_took_the_stream_sends_no_request_and_no_stream() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let far = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket.set_read_timeout(Some(TIMEOUT)).unwrap();
+        let mut received = Vec::new();
+        let _ = socket.read_to_end(&mut received);
+        received
+    });
+    let error = Broadcast::start(&server(port), 48_000, 128, TIMEOUT, &|| true).err();
+    assert_eq!(error, Some(BroadcastError::Source(SourceError::Cancelled)));
+    // The connection closed before the request, and so the password, went out.
+    assert!(far.join().unwrap().is_empty());
 }

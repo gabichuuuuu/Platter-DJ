@@ -44,7 +44,8 @@ reaches the server; its settings page and the Broadcast key come with the next p
 - **The states.** Off; connecting, from the press until the server takes the stream; on air.
   The mix goes up only once the server has taken the stream, so the wait leaves nothing stale.
   The snapshot gives the time on air, the frames the connection could not take in time and the
-  bytes sent.
+  bytes sent; until a new broadcast is on air its time and its dropped frames are zero, not
+  those of the broadcast before.
 - **The source.** The broadcast always takes the internal mix, after the limiter, whatever the
   mix recorder records.
 - **A failure.** A connection that cannot start, or is lost, turns the broadcast off and says
@@ -75,11 +76,17 @@ reaches the server; its settings page and the Broadcast key come with the next p
 - A setting that cannot be sent is refused before any connection: an empty address or one with
   a scheme or a slash, port 0, a mount that does not start with a slash or holds a space, `?`,
   `#` or `%`, a user with a colon, a password with a control character. Line ends in the
-  metadata are left out, so no text can add a header.
-- The reply of the server is read up to 8 KiB; one without an end, or that is not HTTP, is a
-  reply Platter does not understand.
+  metadata are left out, so no text can add a header. Spaces around the address are left out.
+- The reply of the server is read up to 8 KiB and within ten seconds in all, however slowly it
+  comes; one without an end, or that is not HTTP, is a reply Platter does not understand.
+- An error once the server has been reached, such as a reset while the request goes out, says
+  that the connection was lost, not that the server cannot be reached.
 - The password appears in no snapshot, event, log or `Debug` output.
-- A stop pressed while the server answers wins: the broadcast stays off.
+- A stop pressed while the server answers wins: the broadcast stays off. The attempt ends at
+  the next point where it can: once connected, before the request and so the password go out,
+  or once the server has answered, before any page of the stream. A connection already being
+  opened finishes opening first, up to ten seconds. Until the attempt has ended, a new start is
+  refused as busy.
 - Changing the rate of the audio device ends a broadcast on air; its settings stay.
 
 ## Tests
@@ -88,7 +95,8 @@ reaches the server; its settings page and the Broadcast key come with the next p
 writer, the headers are checked field by field, and the packets are decoded with libopus to a
 sine of the right frequency, level, phase between the channels and length, from 44.1, 48 and
 96 kHz. The request and the reply are checked against a stand-in server on the loopback
-interface. `cargo test -p platter-engine --test broadcast --test realtime_memory`: the engine
-on air, a refusal and the audio thread free of allocations. A black-box run against Icecast
+interface, a reply that comes a byte at a time among them. `cargo test -p platter-engine --test
+broadcast --test realtime_memory`: the engine on air, a refusal, a stop while the server
+answers, a new engine after a change of device and the audio thread free of allocations. A black-box run against Icecast
 2.5.0 on the loopback interface is in `docs/decisions/0047-broadcast-connection.md`. Synthesised
 signals only; nothing was listened to, and no server on the internet was tried.
