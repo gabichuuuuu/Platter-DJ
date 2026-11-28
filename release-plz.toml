@@ -79,11 +79,3 @@ release = false
 [[package]]
 name = "platter-testkit"
 release = false
-
-# A crate the last tag does not hold yet: with `git_only`, release-plz looks for each package it
-# releases in the tree of that tag and fails when one is missing. Platter is released through the
-# `platter` package alone, whose changelog takes the commits of this crate; once a tag holds the
-# crate this entry can go.
-[[package]]
-name = "platter-broadcast"
-release = false
