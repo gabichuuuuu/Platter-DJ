@@ -40,18 +40,21 @@ Do not reopen these on your own. If one proves unworkable, stop and explain why.
 
 ### Clean-room
 
-- Behaviour comes from public documentation: user documentation of DJ software, cited by
-  section; public specifications (MIDI, USB HID, audio formats) and scientific papers, cited by
-  URL in `docs/` or in the module comment.
+- Behaviour comes from public documentation: user documentation of DJ software and of DJ
+  hardware (players, mixers, controllers, effect units), cited by section; public specifications
+  (MIDI, USB HID, audio formats) and scientific papers, cited by URL in `docs/` or in the module
+  comment.
 - Never copy code, icons, texts, skins, sounds, kits, mappings or screenshots of another DJ
   application or its vendor. Never disassemble, inspect or instrument their binaries and files.
 - Never copy GPL or AGPL code, and never use it as an implementation guide: Mixxx, xwax,
   libKeyFinder, Rubber Band, Ableton Link and their derivatives.
 - Code under a permissive licence may be adapted with a row in `ATTRIBUTION.md`.
-- The names of the applications whose documentation is cited, and of their vendors, appear
-  nowhere in the repository: not in code, documentation, commit messages, names, identifiers or
-  the interface. Write "the public manual" and "the documented application". `cargo xtask
-  cleanroom` checks the tracked files.
+- The names of the applications whose documentation is cited, of the devices whose arrangement a
+  layout follows, and of their vendors appear nowhere in the repository: not in code,
+  documentation, commit messages, names, identifiers or the interface. Write "the public manual",
+  "the documented application" and "the documented device". `cargo xtask cleanroom` checks the
+  tracked files; the names of a device and its maker join the check in the commit that first
+  cites its manual.
 - Every resource (icon, font, test audio) is original or has a compatible licence, and has a row
   in `ATTRIBUTION.md`. Test audio is synthesised in the tests; no music is committed.
 
@@ -124,6 +127,10 @@ interface thread.
   refer to that note.
 - The images of a manual serve to understand the layout and the purpose of each control, not
   to reproduce its look.
+- A layout may follow, control for control, the arrangement and the functions of a documented
+  device: where each control sits and what it does. Its look, its name and the name of its maker
+  are never reproduced: the layout is drawn with the components and tokens of `docs/design/` and
+  is named after what it is.
 - Never read, open or analyse binaries, files, skins or resources of another DJ application,
   and never rebuild its interface from screenshots, with tools or by hand.
 - `docs/design/` is the design system, written by the maintainer. Do not modify, regenerate or
