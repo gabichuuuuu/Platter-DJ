@@ -150,6 +150,7 @@ pub enum SettingsPage {
     Decks,
     Mixer,
     Recording,
+    Broadcasting,
     Layouts,
     Library,
     Controllers,
@@ -157,7 +158,7 @@ pub enum SettingsPage {
 }
 
 impl SettingsPage {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Audio,
         Self::Input,
         Self::Sync,
@@ -165,6 +166,7 @@ impl SettingsPage {
         Self::Decks,
         Self::Mixer,
         Self::Recording,
+        Self::Broadcasting,
         Self::Layouts,
         Self::Library,
         Self::Controllers,
@@ -180,6 +182,7 @@ impl SettingsPage {
             Self::Decks => "decks",
             Self::Mixer => "mixer",
             Self::Recording => "recording",
+            Self::Broadcasting => "broadcasting",
             Self::Layouts => "layouts",
             Self::Library => "library",
             Self::Controllers => "controllers",
@@ -428,6 +431,40 @@ pub enum AppCommand {
     LoopDecaySet {
         percent: u32,
     },
+    /// The settings of the Broadcasting page: `docs/behavior/broadcasting.md`, *The settings
+    /// page*. The password is held for the session only and its `Debug` hides it
+    /// (`docs/decisions/0048-broadcast-password.md`).
+    BroadcastHostSet {
+        host: String,
+    },
+    BroadcastPortSet {
+        port: u16,
+    },
+    BroadcastMountSet {
+        mount: String,
+    },
+    BroadcastUserSet {
+        user: String,
+    },
+    BroadcastPasswordSet {
+        password: platter_engine::Password,
+    },
+    BroadcastBitrateSet {
+        kbps: u32,
+    },
+    BroadcastNameSet {
+        name: String,
+    },
+    BroadcastDescriptionSet {
+        description: String,
+    },
+    BroadcastGenreSet {
+        genre: String,
+    },
+    BroadcastUrlSet {
+        url: String,
+    },
+    BroadcastPublicToggle,
     /// The music folders of the Library page: `docs/behavior/library.md`.
     MusicFolderAdd {
         path: PathBuf,
@@ -790,6 +827,7 @@ const PAGES: &[&str] = &[
     "decks",
     "mixer",
     "recording",
+    "broadcasting",
     "layouts",
     "library",
     "controllers",
@@ -941,6 +979,19 @@ pub const WAVE_COLOURS: &[&str] = &["deck", "bands", "mono", "bass"];
 /// The sizes the Recording page splits the files of the mix recorder at, in MiB.
 pub const RECORDING_SPLITS: [u32; 3] = [512, 1024, 2048];
 const SPLIT_NAMES: &[&str] = &["512", "1024", "2048"];
+
+/// The bitrates of the broadcast by name, as `platter_engine::BITRATES` lists them.
+const BITRATE_NAMES: &[&str] = &["64", "96", "128", "192", "256"];
+
+fn bitrate_name(kbps: u32) -> &'static str {
+    match kbps {
+        64 => "64",
+        96 => "96",
+        192 => "192",
+        256 => "256",
+        _ => "128",
+    }
+}
 
 fn split_name(megabytes: u32) -> &'static str {
     match megabytes {
@@ -1398,6 +1449,61 @@ pub const APP_SPECS: &[CommandSpec] = &[
         id: "recorder.loop_decay.set",
         label: "Overdub decay of the loop recorder",
         params: &[number("percent", 0.0, 100.0)],
+    },
+    CommandSpec {
+        id: "broadcast.host.set",
+        label: "Address of the broadcast server",
+        params: &[text("host")],
+    },
+    CommandSpec {
+        id: "broadcast.port.set",
+        label: "Port of the broadcast server",
+        params: &[number("port", 1.0, 65535.0)],
+    },
+    CommandSpec {
+        id: "broadcast.mount.set",
+        label: "Mount of the broadcast",
+        params: &[text("mount")],
+    },
+    CommandSpec {
+        id: "broadcast.user.set",
+        label: "User of the broadcast server",
+        params: &[text("user")],
+    },
+    CommandSpec {
+        id: "broadcast.password.set",
+        label: "Password of the broadcast server",
+        params: &[text("password")],
+    },
+    CommandSpec {
+        id: "broadcast.bitrate.set",
+        label: "Bitrate of the broadcast",
+        params: &[choice("kbps", BITRATE_NAMES)],
+    },
+    CommandSpec {
+        id: "broadcast.name.set",
+        label: "Name of the stream",
+        params: &[text("name")],
+    },
+    CommandSpec {
+        id: "broadcast.description.set",
+        label: "Description of the stream",
+        params: &[text("description")],
+    },
+    CommandSpec {
+        id: "broadcast.genre.set",
+        label: "Genre of the stream",
+        params: &[text("genre")],
+    },
+    CommandSpec {
+        id: "broadcast.url.set",
+        label: "Web page of the stream",
+        params: &[text("url")],
+    },
+    CommandSpec {
+        id: "broadcast.public.toggle",
+        label: "List the stream in a public directory",
+        params: &[],
     },
     CommandSpec {
         id: "app.min_playtime.set",
@@ -2246,6 +2352,42 @@ impl AppCommand {
             "recorder.loop_decay.set" => Self::LoopDecaySet {
                 percent: u32::try_from(read.integer("percent")?.clamp(0, 100)).unwrap_or(0),
             },
+            "broadcast.host.set" => Self::BroadcastHostSet {
+                host: read.text("host")?.to_owned(),
+            },
+            "broadcast.port.set" => Self::BroadcastPortSet {
+                port: u16::try_from(read.integer("port")?.clamp(1, 65_535)).unwrap_or(1),
+            },
+            "broadcast.mount.set" => Self::BroadcastMountSet {
+                mount: read.text("mount")?.to_owned(),
+            },
+            "broadcast.user.set" => Self::BroadcastUserSet {
+                user: read.text("user")?.to_owned(),
+            },
+            "broadcast.password.set" => Self::BroadcastPasswordSet {
+                password: platter_engine::Password::new(read.text("password")?),
+            },
+            "broadcast.bitrate.set" => Self::BroadcastBitrateSet {
+                kbps: read.choice(
+                    "kbps",
+                    &platter_engine::BITRATES,
+                    bitrate_name,
+                    "64, 96, 128, 192, 256",
+                )?,
+            },
+            "broadcast.name.set" => Self::BroadcastNameSet {
+                name: read.text("name")?.to_owned(),
+            },
+            "broadcast.description.set" => Self::BroadcastDescriptionSet {
+                description: read.text("description")?.to_owned(),
+            },
+            "broadcast.genre.set" => Self::BroadcastGenreSet {
+                genre: read.text("genre")?.to_owned(),
+            },
+            "broadcast.url.set" => Self::BroadcastUrlSet {
+                url: read.text("url")?.to_owned(),
+            },
+            "broadcast.public.toggle" => Self::BroadcastPublicToggle,
             "recorder.split.set" => Self::RecorderSplitSet {
                 megabytes: read.choice(
                     "megabytes",
@@ -2623,6 +2765,17 @@ impl AppCommand {
             Self::RecorderPrefixSet { .. } => "recorder.prefix.set",
             Self::RecorderSplitSet { .. } => "recorder.split.set",
             Self::LoopDecaySet { .. } => "recorder.loop_decay.set",
+            Self::BroadcastHostSet { .. } => "broadcast.host.set",
+            Self::BroadcastPortSet { .. } => "broadcast.port.set",
+            Self::BroadcastMountSet { .. } => "broadcast.mount.set",
+            Self::BroadcastUserSet { .. } => "broadcast.user.set",
+            Self::BroadcastPasswordSet { .. } => "broadcast.password.set",
+            Self::BroadcastBitrateSet { .. } => "broadcast.bitrate.set",
+            Self::BroadcastNameSet { .. } => "broadcast.name.set",
+            Self::BroadcastDescriptionSet { .. } => "broadcast.description.set",
+            Self::BroadcastGenreSet { .. } => "broadcast.genre.set",
+            Self::BroadcastUrlSet { .. } => "broadcast.url.set",
+            Self::BroadcastPublicToggle => "broadcast.public.toggle",
             Self::MusicFolderAdd { .. } => "library.music_folder.add",
             Self::MusicFolderRemove { .. } => "library.music_folder.remove",
             Self::MusicFolderSelect { .. } => "library.music_folder.select",
@@ -2794,10 +2947,10 @@ mod tests {
     use platter_core::{DeckId, ValueError};
 
     use super::{
-        APP_SPECS, Action, AppCommand, BrowserNode, DECK_LAYOUTS, DETAIL_FIELDS, DeckLayout,
-        DetailField, DetailFields, NEW_ITEMS, NODES, NewItem, PAGES, RECORDING_SPLITS, RULE_FIELDS,
-        RuleField, SORT_COLUMNS, SPLIT_NAMES, SettingsPage, SortColumn, WAVE_COLOURS, WaveColour,
-        split_name,
+        APP_SPECS, Action, AppCommand, BITRATE_NAMES, BrowserNode, DECK_LAYOUTS, DETAIL_FIELDS,
+        DeckLayout, DetailField, DetailFields, NEW_ITEMS, NODES, NewItem, PAGES, RECORDING_SPLITS,
+        RULE_FIELDS, RuleField, SORT_COLUMNS, SPLIT_NAMES, SettingsPage, SortColumn, WAVE_COLOURS,
+        WaveColour, bitrate_name, split_name,
     };
 
     /// Valid arguments for a specification: the first choice, the lower bound, deck A.
@@ -2916,6 +3069,41 @@ mod tests {
         assert_eq!(modes, WAVE_COLOURS);
         let splits: Vec<_> = RECORDING_SPLITS.into_iter().map(split_name).collect();
         assert_eq!(splits, SPLIT_NAMES);
+        let bitrates: Vec<_> = platter_engine::BITRATES
+            .into_iter()
+            .map(bitrate_name)
+            .collect();
+        assert_eq!(bitrates, BITRATE_NAMES);
+    }
+
+    /// `docs/behavior/broadcasting.md`, *The settings page*, and
+    /// `docs/decisions/0048-broadcast-password.md`.
+    #[test]
+    fn the_password_of_the_broadcast_is_read_and_hidden_from_debug() {
+        let args = Args::from([("password".to_owned(), Value::Text("hunter2".to_owned()))]);
+        let Ok(action) = Action::from_args("broadcast.password.set", &args) else {
+            panic!("refused");
+        };
+        assert_eq!(
+            action,
+            Action::App(AppCommand::BroadcastPasswordSet {
+                password: platter_engine::Password::new("hunter2"),
+            })
+        );
+        let shown = format!("{action:?}");
+        assert!(!shown.contains("hunter2"), "{shown}");
+        let port = |port: f64| Args::from([("port".to_owned(), Value::Number(port))]);
+        assert_eq!(
+            Action::from_args("broadcast.port.set", &port(8010.0)),
+            Ok(Action::App(AppCommand::BroadcastPortSet { port: 8010 }))
+        );
+        assert!(Action::from_args("broadcast.port.set", &port(0.0)).is_err());
+        let kbps = |kbps: &str| Args::from([("kbps".to_owned(), Value::Text(kbps.to_owned()))]);
+        assert_eq!(
+            Action::from_args("broadcast.bitrate.set", &kbps("192")),
+            Ok(Action::App(AppCommand::BroadcastBitrateSet { kbps: 192 }))
+        );
+        assert!(Action::from_args("broadcast.bitrate.set", &kbps("100")).is_err());
     }
 
     /// `docs/behavior/interface.md`, *Deck layout*, edge cases.

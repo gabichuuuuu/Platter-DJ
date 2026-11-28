@@ -174,6 +174,110 @@ fn write_layouts(layouts: &Layouts) -> toml::Table {
     table
 }
 
+/// The longest text of a setting of the broadcast, in characters. The broadcast crate counts
+/// bytes and refuses a longer one when the broadcast starts.
+const MAX_BROADCAST_CHARS: usize = 256;
+
+/// The settings of the Broadcasting page (`docs/behavior/broadcasting.md`, *The settings
+/// page*). The password is not among them: it is never written
+/// (`docs/decisions/0048-broadcast-password.md`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BroadcastPrefs {
+    pub host: String,
+    pub port: u16,
+    pub mount: String,
+    pub user: String,
+    pub kbps: u32,
+    pub name: String,
+    pub description: String,
+    pub genre: String,
+    pub url: String,
+    pub public: bool,
+}
+
+impl Default for BroadcastPrefs {
+    fn default() -> Self {
+        let server = platter_engine::Server::default();
+        Self {
+            host: server.host,
+            port: server.port,
+            mount: server.mount,
+            user: server.user,
+            kbps: platter_engine::DEFAULT_KBPS,
+            name: server.info.name,
+            description: server.info.description,
+            genre: server.info.genre,
+            url: server.info.url,
+            public: server.info.public,
+        }
+    }
+}
+
+/// A text of the Broadcasting page as it is kept: without control characters nor the spaces
+/// around it, at most 256 characters.
+pub fn broadcast_text(text: &str) -> String {
+    let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+    let kept: String = clean.trim().chars().take(MAX_BROADCAST_CHARS).collect();
+    kept.trim_end().to_owned()
+}
+
+/// Reads `[broadcast]`; what is missing or cannot be used falls back to its default.
+fn read_broadcast(table: Option<&toml::Table>) -> BroadcastPrefs {
+    let defaults = BroadcastPrefs::default();
+    let text = |name: &str, default: String| {
+        table
+            .and_then(|table| table.get(name)?.as_str())
+            .map_or(default, broadcast_text)
+    };
+    BroadcastPrefs {
+        port: table
+            .and_then(|table| table.get("port")?.as_integer())
+            .and_then(|port| u16::try_from(port).ok())
+            .filter(|port| *port > 0)
+            .unwrap_or(defaults.port),
+        kbps: table
+            .and_then(|table| table.get("kbps")?.as_integer())
+            .and_then(|kbps| u32::try_from(kbps).ok())
+            .filter(|kbps| platter_engine::BITRATES.contains(kbps))
+            .unwrap_or(defaults.kbps),
+        public: table
+            .and_then(|table| table.get("public")?.as_bool())
+            .unwrap_or(defaults.public),
+        host: text("host", defaults.host),
+        mount: text("mount", defaults.mount),
+        user: text("user", defaults.user),
+        name: text("name", defaults.name),
+        description: text("description", defaults.description),
+        genre: text("genre", defaults.genre),
+        url: text("url", defaults.url),
+    }
+}
+
+fn write_broadcast(prefs: &BroadcastPrefs) -> toml::Table {
+    let mut table = toml::Table::new();
+    for (name, text) in [
+        ("host", &prefs.host),
+        ("mount", &prefs.mount),
+        ("user", &prefs.user),
+        ("name", &prefs.name),
+        ("description", &prefs.description),
+        ("genre", &prefs.genre),
+        ("url", &prefs.url),
+    ] {
+        table.insert(name.to_owned(), toml::Value::String(text.clone()));
+    }
+    table.insert(
+        "port".to_owned(),
+        toml::Value::Integer(i64::from(prefs.port)),
+    );
+    table.insert(
+        "kbps".to_owned(),
+        toml::Value::Integer(i64::from(prefs.kbps)),
+    );
+    table.insert("public".to_owned(), toml::Value::Boolean(prefs.public));
+    table
+}
+
 /// The prefix of the names of the recordings when none is set.
 pub const DEFAULT_PREFIX: &str = "mix";
 /// The split size of the recordings when none is set, in MiB: the largest.
@@ -445,6 +549,8 @@ pub struct Settings {
     pub check_at_start: bool,
     /// What Platter writes into the files, from the Library page.
     pub tag_writing: TagWriting,
+    /// The Broadcasting page, without the password.
+    pub broadcast: BroadcastPrefs,
     pub autogain: bool,
     /// A deck crossing a fade-out cue starts its partner, from the Mixer page.
     pub fade_markers: bool,
@@ -509,6 +615,7 @@ impl Default for Settings {
             columns: ListColumn::SHOWN_AT_FIRST.to_vec(),
             check_at_start: false,
             tag_writing: TagWriting::default(),
+            broadcast: BroadcastPrefs::default(),
             autogain: true,
             fade_markers: false,
             external_eq_gain: false,
@@ -709,6 +816,7 @@ impl Settings {
                 .unwrap_or(defaults.import_at_start),
             check_at_start: flag(table("browser"), "check_at_start")
                 .unwrap_or(defaults.check_at_start),
+            broadcast: read_broadcast(table("broadcast")),
             tag_writing: text(table("browser"), "tag_writing")
                 .and_then(|name| TagWriting::ALL.into_iter().find(|mode| mode.name() == name))
                 .unwrap_or(defaults.tag_writing),
@@ -939,6 +1047,10 @@ impl Settings {
         recorder.insert("split_mb".to_owned(), integer(self.recording_split));
         recorder.insert("loop_decay".to_owned(), integer(self.loop_decay));
         root.insert("recorder".to_owned(), toml::Value::Table(recorder));
+        root.insert(
+            "broadcast".to_owned(),
+            toml::Value::Table(write_broadcast(&self.broadcast)),
+        );
         let mut effects = crate::effects_config::write(&self.effects);
         effects.insert(
             "shown".to_owned(),
@@ -1080,6 +1192,18 @@ mod tests {
                 aux_level: 0.25,
                 ..super::InputSettings::default()
             },
+            broadcast: super::BroadcastPrefs {
+                host: "stream.example.org".to_owned(),
+                port: 8010,
+                mount: "/night.opus".to_owned(),
+                user: "dj".to_owned(),
+                kbps: 192,
+                name: "Night ñ".to_owned(),
+                description: "Live".to_owned(),
+                genre: "Techno".to_owned(),
+                url: "https://example.org".to_owned(),
+                public: true,
+            },
             clock: super::ClockSettings {
                 output: Some("Clock out".to_owned()),
                 offset_ms: 7,
@@ -1093,6 +1217,31 @@ mod tests {
             Settings::parse(&Settings::default().to_toml()),
             Settings::default()
         );
+    }
+
+    #[test]
+    fn the_broadcast_is_kept_without_its_password_and_cleaned() {
+        let read = Settings::parse(
+            "[broadcast]\nhost = \"  radio.example.org \"\nport = 0\nkbps = 100\n\
+             mount = \"/a\\u0007b\"\npublic = true\npassword = \"hunter2\"\n",
+        );
+        assert_eq!(read.broadcast.host, "radio.example.org");
+        assert_eq!(read.broadcast.port, 8000);
+        assert_eq!(read.broadcast.kbps, 128);
+        assert_eq!(read.broadcast.mount, "/ab");
+        assert!(read.broadcast.public);
+        assert_eq!(read.broadcast.user, "source");
+        // A password found in the file is not read, and none is written.
+        let written = read.to_toml();
+        assert!(!written.contains("hunter2"), "{written}");
+        assert!(!written.contains("password"), "{written}");
+        assert_eq!(super::broadcast_text(&"x".repeat(300)).len(), 256);
+        // What is kept reads back the same.
+        for text in ["\u{7} radio".to_owned(), format!("{} y", "x".repeat(255))] {
+            let kept = super::broadcast_text(&text);
+            assert_eq!(super::broadcast_text(&kept), kept);
+            assert_eq!(kept.trim(), kept);
+        }
     }
 
     #[test]

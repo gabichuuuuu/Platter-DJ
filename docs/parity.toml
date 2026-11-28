@@ -287,7 +287,7 @@ features = [
   { id = "external-sync", name = "External sync", milestone = "M5", status = "done", evidence = "cargo test -p platter-ui-egui --test settings_sync; cargo test -p platter --bins config; the Sync page: MIDI clock out and in, no Link, see docs/behavior/midi-clock.md" },
   { id = "timecode", name = "Timecode", milestone = "later", status = "planned" },
   { id = "remix", name = "Remix decks", milestone = "M5", status = "planned" },
-  { id = "broadcasting", name = "Broadcasting", milestone = "M5", status = "planned" },
+  { id = "broadcasting", name = "Broadcasting", milestone = "M5", status = "in_progress" },
 ]
 
 [[area]]

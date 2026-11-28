@@ -159,8 +159,10 @@ Where it stands:
 - **Broadcasting, in progress.** The mix coded as Opus in Ogg at 48 kHz, resampled from the rate
   of the device, and sent to an Icecast server by the `broadcast.toggle` command, on a worker
   thread of its own (`docs/behavior/broadcasting.md`, `docs/decisions/0046-broadcast-encoding.md`,
-  `docs/decisions/0047-broadcast-connection.md`). Still to do: its settings page and the
-  Broadcast key; a proxy and TLS wait for a decision of the maintainer.
+  `docs/decisions/0047-broadcast-connection.md`), set and started on the Broadcasting page of
+  the preferences, whose password is held for the session only
+  (`docs/decisions/0048-broadcast-password.md`). Still to do: a Broadcast key in the header,
+  whose place waits for a decision of the maintainer, as do a proxy and TLS.
 
 ### After M5
 
