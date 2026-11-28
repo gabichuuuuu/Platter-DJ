@@ -753,6 +753,18 @@ impl FileBrowser {
     }
 
     /// Why folders gave no set of stems since the last call.
+    /// Keeps `cells` as the remix set `name`; without a library there is nowhere to keep it.
+    pub fn save_remix_set(&mut self, name: String, cells: Vec<platter_library::RemixSetCell>) {
+        if let Some(collection) = &mut self.collection {
+            collection.save_remix_set(name, cells);
+        }
+    }
+
+    /// The remix set read for a deck since the last call.
+    pub fn take_loaded_set(&mut self) -> Option<(DeckId, platter_library::RemixSet)> {
+        self.collection.as_mut()?.take_loaded_set()
+    }
+
     pub fn take_unattached(&mut self) -> Vec<String> {
         self.collection
             .as_mut()
@@ -1017,6 +1029,11 @@ impl FileBrowser {
             AppCommand::LibraryImportStop => {
                 if let Some(collection) = &mut self.collection {
                     collection.stop_import();
+                }
+            }
+            AppCommand::RemixSetLoad { deck, set } => {
+                if let Some(collection) = &mut self.collection {
+                    collection.load_remix_set(*deck, *set);
                 }
             }
             AppCommand::BrowserPlaylistCreate { folder, item, name } => {

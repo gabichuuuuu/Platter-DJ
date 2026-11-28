@@ -12,15 +12,16 @@ use egui::{
 use platter_core::DeckId;
 use platter_engine::{CellId, CellInfo, CellMode, Command, REMIX_QUANTIZE_BEATS, RemixSnapshot};
 
-use crate::command::AppCommand;
+use crate::command::{Action, AppCommand};
 use crate::cx::{ControlKind, Cx, id};
 use crate::format;
 use crate::icons::Glyph;
 use crate::model::View;
 use crate::paint;
 use crate::panels::waveform::{deck_bands, deck_color};
-use crate::shell::ViewState;
+use crate::shell::{RemixSetShown, ViewState};
 use crate::widgets::choice::{self, Choice, SelectSpec};
+use crate::widgets::field::{self, Finish};
 use crate::widgets::key::{self, KeySpec, Press};
 use crate::widgets::menu::{self, Item};
 use crate::widgets::value::{self, Steps, ValueSpec};
@@ -43,6 +44,9 @@ const BADGE: f32 = 22.0;
 const TITLE_HEIGHT: f32 = 18.0;
 const TAG_WIDTH: f32 = 46.0;
 const TEMPO_WIDTH: f32 = 72.0;
+const SET_KEY: f32 = 44.0;
+const LOAD_WIDTH: f32 = 120.0;
+const NAME_WIDTH: f32 = 168.0;
 
 /// The size of the deck the face fills: its padding and the height of its header.
 pub struct Frame {
@@ -69,6 +73,7 @@ pub fn deck(
         Rect::from_min_size(inner.min, egui::vec2(inner.width(), frame.header)),
         deck,
         view,
+        state,
     );
     let grid = Rect::from_min_max(
         egui::pos2(inner.left(), inner.top() + frame.header + frame.padding),
@@ -94,12 +99,37 @@ pub fn deck(
     }
 }
 
-/// The badge, the title with its tag and the tempo of the master clock the deck follows.
-fn header(cx: &mut Cx<'_>, rect: Rect, deck: DeckId, view: &View<'_>) {
+/// The badge, the title with its tag, the keys of the sets and the tempo of the master clock
+/// the deck follows. The title is the set the deck last saved or loaded.
+fn header(cx: &mut Cx<'_>, rect: Rect, deck: DeckId, view: &View<'_>, state: &ViewState) {
     let theme = cx.theme;
     let texts = cx.texts;
     let tokens = &theme.tokens;
     let color = &tokens.color;
+    let sets = view
+        .browser
+        .collection
+        .as_ref()
+        .map(|collection| collection.remix_sets.as_slice())
+        .unwrap_or_default();
+    let shown = state.remix_set[deck.index()].as_ref();
+    let current = shown.and_then(|shown| {
+        sets.iter().position(|set| match shown {
+            RemixSetShown::Id(id) => set.id == *id,
+            RemixSetShown::Name(name) => set.name.to_lowercase() == name.to_lowercase(),
+        })
+    });
+    let set_name = current
+        .and_then(|index| sets.get(index))
+        .map(|set| set.name.as_str());
+    let tempo_left = rect.right() - TEMPO_WIDTH;
+    let sets_left = set_keys(
+        cx,
+        egui::pos2(tempo_left - tokens.space.s4, rect.top()),
+        deck,
+        (sets, current),
+        naming_open(cx, deck, state).then(|| set_name.unwrap_or_default()),
+    );
     let painter = cx.painter();
     let badge = Rect::from_min_size(rect.min, egui::vec2(BADGE, BADGE));
     paint::badge(
@@ -111,9 +141,10 @@ fn header(cx: &mut Cx<'_>, rect: Rect, deck: DeckId, view: &View<'_>) {
     );
     let tempo = Rect::from_min_max(egui::pos2(rect.right() - TEMPO_WIDTH, rect.top()), rect.max);
     let left = badge.right() + tokens.space.s4;
-    let title = texts.get("remix.title");
+    let title = set_name.unwrap_or_else(|| texts.get("remix.title"));
     let width = paint::text_width(painter, theme, title, tokens.text.title)
-        .min(tempo.left() - left - TAG_WIDTH - 2.0 * tokens.space.s3);
+        .min(sets_left - left - TAG_WIDTH - 2.0 * tokens.space.s3)
+        .max(0.0);
     let title_rect = Rect::from_min_size(
         egui::pos2(left, rect.top()),
         egui::vec2(width, TITLE_HEIGHT),
@@ -152,6 +183,145 @@ fn header(cx: &mut Cx<'_>, rect: Rect, deck: DeckId, view: &View<'_>) {
         tokens.text.readout,
         color.text_secondary,
     );
+}
+
+fn dismissed_id(deck: DeckId) -> Id {
+    id(("remix-set-name-dismissed", deck.index()))
+}
+
+fn opened_id(deck: DeckId) -> Id {
+    id(("remix-set-name-opened", deck.index()))
+}
+
+/// The count of openings the field of the set of `deck` showed for, as the header keeps it.
+fn state_opened(cx: &Cx<'_>, deck: DeckId) -> u32 {
+    cx.ui
+        .ctx()
+        .data(|data| data.get_temp::<u32>(opened_id(deck)))
+        .unwrap_or(0)
+}
+
+/// The field that names the set is open: opened since a save closed it, and not dismissed
+/// since it was last opened.
+fn naming_open(cx: &Cx<'_>, deck: DeckId, state: &ViewState) -> bool {
+    let (opened, saved) = state.remix_naming[deck.index()];
+    cx.ui
+        .ctx()
+        .data_mut(|data| data.insert_temp(opened_id(deck), opened));
+    let dismissed = cx
+        .ui
+        .ctx()
+        .data(|data| data.get_temp::<u32>(dismissed_id(deck)))
+        .unwrap_or(0);
+    opened != saved && opened != dismissed
+}
+
+/// The list of the sets to load and the key that saves the set, ending at `right`, or the
+/// field that names the set while it is open; returns where they start.
+/// `docs/behavior/remix-deck.md`, *Remix sets*.
+fn set_keys(
+    cx: &mut Cx<'_>,
+    right: Pos2,
+    deck: DeckId,
+    (sets, current): (&[crate::model::RemixSetRow], Option<usize>),
+    naming: Option<&str>,
+) -> f32 {
+    let texts = cx.texts;
+    let tokens = &cx.theme.tokens;
+    let letter = deck.letter().to_string();
+    if let Some(initial) = naming {
+        let rect = Rect::from_min_size(
+            egui::pos2(right.x - NAME_WIDTH, right.y),
+            egui::vec2(NAME_WIDTH, KEY_HEIGHT),
+        );
+        let placeholder = texts.get("remix.set_name");
+        match field::name(
+            cx,
+            rect,
+            id(("remix-set-name", deck.index())),
+            initial,
+            placeholder,
+            "remix.set.save",
+        ) {
+            Some(Finish::Confirm(name)) => cx.out.emit(AppCommand::RemixSetSave { deck, name }),
+            Some(Finish::Cancel) => {
+                let opened = state_opened(cx, deck);
+                cx.ui
+                    .ctx()
+                    .data_mut(|data| data.insert_temp(dismissed_id(deck), opened));
+            }
+            None => {}
+        }
+        return rect.left();
+    }
+    let save_label = texts.get("remix.save_set");
+    let save_width = key::width_for(cx, save_label, SET_KEY);
+    let save = Rect::from_min_size(
+        egui::pos2(right.x - save_width, right.y),
+        egui::vec2(save_width, KEY_HEIGHT),
+    );
+    let save_name = texts.format("remix.save_set_name", &[("deck", &letter)]);
+    let mut spec = KeySpec::text(save_label);
+    spec.name = &save_name;
+    spec.text = Some(tokens.text.label);
+    key::key(
+        cx,
+        save,
+        id(("remix-save-set", deck.index())),
+        spec,
+        Press::Click(AppCommand::RemixSetName { deck }.into()),
+    );
+    if sets.is_empty() {
+        return save.left();
+    }
+    let load = Rect::from_min_size(
+        egui::pos2(save.left() - tokens.space.s2 - LOAD_WIDTH, right.y),
+        egui::vec2(LOAD_WIDTH, KEY_HEIGHT),
+    );
+    let choices: Vec<Choice<'_>> = sets
+        .iter()
+        .map(|set| Choice {
+            label: &set.name,
+            enabled: true,
+        })
+        .collect();
+    let ids: Vec<_> = sets.iter().map(|set| set.id).collect();
+    let load_name = texts.format("remix.load_set_name", &[("deck", &letter)]);
+    choice::small_select(
+        cx,
+        load,
+        id(("remix-load-set", deck.index())),
+        SelectSpec {
+            name: &load_name,
+            choices: &choices,
+            current,
+            enabled: true,
+        },
+        move |index| -> Action {
+            match ids.get(index).or(ids.last()) {
+                Some(set) => AppCommand::RemixSetLoad { deck, set: *set }.into(),
+                None => AppCommand::RemixSetName { deck }.into(),
+            }
+        },
+    );
+    // `Set` before the list, as `Quantize` before its own.
+    let label = texts.get("remix.load_set");
+    let painter = cx.painter();
+    let label_width = paint::text_width(painter, cx.theme, label, tokens.text.label);
+    let label_left = load.left() - tokens.space.s3 - label_width;
+    paint::text(
+        painter,
+        cx.theme,
+        Rect::from_min_size(
+            egui::pos2(label_left, right.y),
+            egui::vec2(label_width, KEY_HEIGHT),
+        ),
+        Align2::LEFT_CENTER,
+        label,
+        tokens.text.label,
+        tokens.color.text_secondary,
+    );
+    label_left
 }
 
 /// `Quantize` with its list, then the four page keys at the right.

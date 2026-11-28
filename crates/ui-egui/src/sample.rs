@@ -12,7 +12,7 @@ use platter_engine::{
     InputSource, InputTarget, Key, Mode, PreviewSnapshot, RecorderSnapshot, RemixSnapshot,
     Snapshot, TrackAnalysis, TrackInfo, Transposed, WaveformPeaks,
 };
-use platter_library::{NodeId, SessionId};
+use platter_library::{NodeId, RemixSetId, SessionId};
 
 use crate::collection::TagWriting;
 use crate::command::{DeckLayout, DeckSize, EffectUnits, WaveColour};
@@ -22,8 +22,8 @@ use crate::keys::KeyNotation;
 use crate::model::{
     AnalysisStatus, AudioProblem, AudioState, AudioView, BindingRow, BroadcastView, BrowserView,
     Clock, CollectionView, ControlType, ControllerManager, ControllerRow, DeviceView, FileRow,
-    InputState, MaintenanceOutcome, MidiView, OutputKind, PlaylistRow, RowKind, SessionRow,
-    SettingsView, StreamView, TrackRow, TreeRow, View,
+    InputState, MaintenanceOutcome, MidiView, OutputKind, PlaylistRow, RemixSetRow, RowKind,
+    SessionRow, SettingsView, StreamView, TrackRow, TreeRow, View,
 };
 
 /// Everything a [`View`] borrows, owned in one place.
@@ -826,7 +826,22 @@ pub fn remix_deck() -> Scene {
     let deck = &mut scene.engine.decks[3];
     deck.controls.kind = DeckKind::Remix;
     *deck.remix = remix_grid();
+    with_remix_sets(&mut scene);
     scene
+}
+
+/// Two remix sets kept in the library, the list a remix deck loads from.
+fn with_remix_sets(scene: &mut Scene) {
+    if let Some(collection) = &mut scene.browser.collection {
+        collection.remix_sets = [(1, "Warm-up tools", 12), (2, "Peak percussion", 9)]
+            .into_iter()
+            .map(|(id, name, cells)| RemixSetRow {
+                id: RemixSetId::new(id),
+                name: name.to_owned(),
+                cells,
+            })
+            .collect();
+    }
 }
 
 /// The two-deck state with deck B a remix deck playing its grid.
@@ -835,6 +850,7 @@ pub fn two_deck_remix() -> Scene {
     let deck = &mut scene.engine.decks[1];
     deck.controls.kind = DeckKind::Remix;
     *deck.remix = remix_grid();
+    with_remix_sets(&mut scene);
     scene
 }
 

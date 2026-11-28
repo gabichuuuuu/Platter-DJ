@@ -33,6 +33,9 @@ pub const LOG_FILE: &str = "platter.log";
 pub const LIBRARY_FILE: &str = "library.sqlite";
 /// The folder beside the library where its backups go.
 pub const BACKUP_FOLDER: &str = "Backup";
+/// The folder beside the library where captured samples are written:
+/// `docs/decisions/0049-remix-sets.md`.
+pub const SAMPLES_FOLDER: &str = "Samples";
 /// Roots of the file selector a settings file may name.
 const MAX_ROOTS: usize = 32;
 /// MIDI controllers a settings file may name.

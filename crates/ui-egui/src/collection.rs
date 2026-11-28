@@ -14,21 +14,21 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use platter_core::TrackMemory;
+use platter_core::{DeckId, TrackMemory};
 use platter_decode::{CoverPicture, MAX_COVER_IMPORT_BYTES, TagEdit, probe_file, write_tags};
 use platter_library::{
     Column, EntryId, Library, LibraryError, M3uEntry, MAX_COLLECTION_BYTES, MAX_M3U_BYTES,
-    MAX_NAME_CHARS, MAX_PAGE, NodeId, NodeKind, Page, Query, Reading, Rule, Session, SessionId,
-    SharedNode, Source, TagReader, Timestamp, Track, TrackId, TrackTags, find_stems, import_file,
-    import_folder, read_collection, read_m3u, read_pls, read_xspf, relocate_missing, rules_text,
-    write_m3u,
+    MAX_NAME_CHARS, MAX_PAGE, NodeId, NodeKind, Page, Query, Reading, RemixSet, RemixSetCell,
+    RemixSetId, RemixSetSummary, Rule, Session, SessionId, SharedNode, Source, TagReader,
+    Timestamp, Track, TrackId, TrackTags, find_stems, import_file, import_folder, read_collection,
+    read_m3u, read_pls, read_xspf, relocate_missing, rules_text, write_m3u,
 };
 
 use crate::command::{DetailField, DetailFields, SortColumn, TrackDetails};
 use crate::files::is_audio;
 use crate::model::{
     CollectionView, FileRow, ImportOutcome, MaintenanceOutcome, PlaylistFileOutcome, PlaylistRow,
-    RowKind, SessionRow, TrackRow,
+    RemixSetRow, RowKind, SessionRow, TrackRow,
 };
 use crate::played::Played;
 
@@ -169,6 +169,10 @@ enum Change {
     SmartToPlaylist(NodeId),
     /// A copy of a smart playlist, with its rules, in the same folder.
     DuplicateSmart(NodeId),
+    /// The cells of a remix deck kept as the set of that name.
+    SaveRemixSet(String, Vec<RemixSetCell>),
+    /// A set read for a deck to load.
+    LoadRemixSet(DeckId, RemixSetId),
 }
 
 /// What Platter writes into the files: `docs/behavior/tag-writing.md`, *When Platter writes*.
@@ -268,9 +272,12 @@ enum Reply {
     Missing(Vec<String>, usize),
     Maintained(MaintenanceOutcome),
     PlaylistFile(PlaylistFileOutcome),
-    /// The folders and playlists of the library, in the order of the tree, and the sessions
-    /// it shows: the one of this run and the earlier ones where tracks were played.
-    Tree(Vec<PlaylistRow>, Vec<Session>),
+    /// The folders and playlists of the library, in the order of the tree, the sessions it
+    /// shows, the one of this run and the earlier ones where tracks were played, and the remix
+    /// sets.
+    Tree(Vec<PlaylistRow>, Vec<Session>, Vec<RemixSetSummary>),
+    /// A remix set read for a deck to load.
+    RemixSet(DeckId, RemixSet),
 }
 
 /// Where a track goes in the preparation list.
@@ -419,8 +426,8 @@ fn tree_reply(library: &dyn Library, session: Option<SessionId>) -> Reply {
             .take(MAX_SESSIONS + 1)
             .collect()
     });
-    match (tree(library), sessions) {
-        (Ok(rows), Ok(sessions)) => Reply::Tree(rows, sessions),
+    match (tree(library), sessions, library.remix_sets()) {
+        (Ok(rows), Ok(sessions), Ok(sets)) => Reply::Tree(rows, sessions, sets),
         _ => Reply::Unavailable,
     }
 }
@@ -487,6 +494,12 @@ fn apply(
             )))),
         },
         Change::RemoveStems(track) => library.set_stems(track, None).map(|()| None),
+        Change::SaveRemixSet(name, cells) => {
+            library.save_remix_set(&name, now(), &cells).map(|_| None)
+        }
+        Change::LoadRemixSet(deck, set) => library
+            .remix_set(set)
+            .map(|set| Some(Reply::RemixSet(deck, set))),
         Change::DeleteTrack(track) => library.remove_track(track).map(|()| None),
         Change::SetColour(track, colour) => library.set_colour(track, colour).map(|()| None),
         Change::Details(tracks, details, fields, mode) => {
@@ -822,7 +835,9 @@ fn serve(
                             | LibraryError::PathTaken
                             | LibraryError::OutOfRange
                             | LibraryError::InvalidRule
-                            | LibraryError::Cycle,
+                            | LibraryError::Cycle
+                            | LibraryError::InvalidCell
+                            | LibraryError::NoSuchSet,
                         ) => continue,
                         Err(_) => Reply::Unavailable,
                     }
@@ -1269,6 +1284,9 @@ pub struct Collection {
     unattached: Vec<String>,
     /// Covers were written into files since the window last asked.
     covers_changed: bool,
+    remix_sets: Vec<RemixSetRow>,
+    /// A remix set read for a deck, until the window takes it.
+    loaded_set: Option<(DeckId, RemixSet)>,
 }
 
 impl Collection {
@@ -1318,6 +1336,8 @@ impl Collection {
             unwritten: Vec::new(),
             unattached: Vec::new(),
             covers_changed: false,
+            remix_sets: Vec::new(),
+            loaded_set: None,
         };
         collection.send(Request::Read(Lookup::default()));
         collection
@@ -1638,6 +1658,7 @@ impl Collection {
                     self.total = None;
                     self.playlists.clear();
                     self.sessions.clear();
+                    self.remix_sets.clear();
                 }
                 Reply::Page(lookup, page, prepared) => {
                     // The worker reads the collection again after an import: the import is
@@ -1705,8 +1726,17 @@ impl Collection {
                     self.maintaining = false;
                     self.maintained = Some(outcome);
                 }
-                Reply::Tree(rows, sessions) => {
+                Reply::RemixSet(deck, set) => self.loaded_set = Some((deck, set)),
+                Reply::Tree(rows, sessions, sets) => {
                     self.playlists = rows;
+                    self.remix_sets = sets
+                        .into_iter()
+                        .map(|set| RemixSetRow {
+                            id: set.id,
+                            name: set.name,
+                            cells: set.cells,
+                        })
+                        .collect();
                     self.sessions = sessions
                         .into_iter()
                         .map(|listed| SessionRow {
@@ -1843,6 +1873,21 @@ impl Collection {
         std::mem::take(&mut self.unattached)
     }
 
+    /// Keeps `cells` as the remix set `name`, in place of a set of that name.
+    pub fn save_remix_set(&mut self, name: String, cells: Vec<RemixSetCell>) {
+        self.change(Change::SaveRemixSet(name, cells));
+    }
+
+    /// Reads the remix set `set` for `deck`; [`Self::take_loaded_set`] gives it once read.
+    pub fn load_remix_set(&mut self, deck: DeckId, set: RemixSetId) {
+        self.change(Change::LoadRemixSet(deck, set));
+    }
+
+    /// The remix set read for a deck since the last call.
+    pub fn take_loaded_set(&mut self) -> Option<(DeckId, RemixSet)> {
+        self.loaded_set.take()
+    }
+
     /// The library is opening, importing or searching: answers are still to come.
     /// Whether the library opened: `None` while it has not answered yet.
     pub fn available(&self) -> Option<bool> {
@@ -1904,6 +1949,7 @@ impl Collection {
                     ..row.clone()
                 })
                 .collect(),
+            remix_sets: self.remix_sets.clone(),
             importing: self.importing,
             import_looked: self.watch.looked.load(Ordering::Relaxed),
             imported: self.imported,
