@@ -416,7 +416,7 @@ key, pan, pre-listen, fader, L and R) and adds the M4 effect controls (sends 1 a
 
 - The effect row is in both layouts, 72px, under the status header. Each unit panel takes the width of the deck column under it and
   the middle panel keeps the 396px of the mixer, so a wider window widens the units, by the rule of the decks above.
-- Single mode, which the screen does not draw, takes the same panel (`EffectUnit` below).
+- Single mode and pattern mode, which the screen does not draw, take the same panel (`EffectUnit` below).
 - Units 3 and 4: a preference of two or four units on the Mixer page. With four, the header of each panel switches between its two
   units (`1 | 3` on the left, `2 | 4` on the right).
 - The mixer effect knob is one-sided, 0 to 1, off at 0. Its effect is chosen by clicking its name. The catalogue has no filter,
@@ -1039,8 +1039,9 @@ One effect unit: FX 1 over the left deck column and FX 2 over the right one, in 
 ##### Anatomy (group mode, as `M4-effects.html` draws it)
 
 - Panel `surface-panel`, 72px tall, the width of its deck column (520 at 1440), padding 0 12px, items centred vertically, gap 8px.
-- Header, 64 × 40: the unit title (`FX 1`, 600 12/16, `text-primary`) over a segmented choice of `Group` and `Single` (78 × 20,
-  segments of 600 10/12, the chosen one on `surface-pressed`). With four units the title is a two-key switch, `1 | 3` or `2 | 4`.
+- Header, 74 × 40: the unit title (`FX 1`, 600 12/16, `text-primary`) over the mode select (74 × 20, the small `Select` of the
+  effect selectors) of `Group`, `Single` and `Pattern`; three keys do not fit beside the dry/wet knob, as the two segments of
+  `Group` and `Single` did. With four units the title is a two-key switch, `1 | 3` or `2 | 4`.
 - Dry / wet: a 36px `Knob` in a 52px column, its label `Dry / wet` under it (500 11/14, `text-secondary`).
 - Three slots, 116 × 42 on a 124px step. Each has a 36px amount `Knob` at the left and, 6px to its right, the effect selector
   (74 × 20, `surface-control`, the effect name 500 11/14 and the chevron of `Select`) over the `On` key (74 × 18, 600 10/12), 4px
@@ -1055,13 +1056,24 @@ One effect unit: FX 1 over the left deck column and FX 2 over the right one, in 
   (40 × 20) at the right end of the panel.
 - A parameter the effect does not use leaves its knob or key disabled, with no name.
 
+##### Anatomy (pattern mode)
+
+- Header as in group mode. In the column of Dry / wet, which does not act in this mode, the `Volume` knob of the sounds.
+- In the place of the three slots: the kit select over the pattern select over the `Play` key, 74 × 18 each, 2px apart; 8px to
+  their right, the steps: four rows of sixteen keys of 8 × 10, one row for each voice of the kit, 2px between the rows and 1px
+  between the keys, 2px more between the four beats of the bar, a lit step with the strip of a lit key; 8px to their right, the
+  `Pitch`, `Decay` and `Duck` knobs, 36px in columns of 40, with their names under them.
+- The pattern select shows the pattern loaded last, also once its steps have been edited. No step is marked as the one playing.
+
 ##### Behaviour
 
 - Knobs follow `Knob`: drag, keyboard, double click back to the default.
 - A selector opens a `Select` of the eight effects and `None`.
 - Commands: `fx.unit.mode.set`, `fx.unit.dry_wet.set`, `fx.slot.effect.set`, `fx.slot.amount.set`, `fx.slot.toggle`,
   `fx.single.effect.set`, `fx.single.knob.set`, `fx.single.key.toggle`, `fx.single.toggle`, `fx.unit.reset`, and
-  `fx.unit.snapshot.save` in the context menu of the unit title.
+  `fx.unit.snapshot.save` in the context menu of the unit title; in pattern mode `fx.pattern.volume.set`, `fx.pattern.kit.set`,
+  `fx.pattern.select`, `fx.pattern.play.toggle`, `fx.pattern.step.toggle`, `fx.pattern.pitch.set`, `fx.pattern.decay.set` and
+  `fx.pattern.duck.set`.
 - A unit no channel is assigned to keeps its controls enabled; the tooltip of its title says it is not assigned.
 
 #### EffectAssign

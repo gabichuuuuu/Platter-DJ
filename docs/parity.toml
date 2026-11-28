@@ -189,7 +189,7 @@ features = [
   { id = "insert-send", name = "Insert and send modes", milestone = "M4", status = "done", evidence = "cargo test -p platter-engine --test effects; insert, post fader and send (cargo test -p platter-engine --test live_input), set on the Mixer page, the send returned on outputs 5 and 6 and not tried with a real external mixer, see docs/behavior/effects.md" },
   { id = "first-eight", name = "First eight original effects: delay, reverb, flanger, phaser, filter, gater, slicer, bitcrusher", milestone = "M4", status = "done", evidence = "cargo test -p platter-dsp --test effects; measured with synthesised signals, not listened to, see docs/behavior/effects.md" },
   { id = "catalogue-rest", name = "Rest of the effects and mixer effects catalogue", milestone = "later", status = "planned" },
-  { id = "pattern-sequencer", name = "Pattern sequencer inside a unit (kits, patterns, pitch, decay, ducking) with own sounds", milestone = "M5", status = "planned" },
+  { id = "pattern-sequencer", name = "Pattern sequencer inside a unit (kits, patterns, pitch, decay, ducking) with own sounds", milestone = "M5", status = "done", evidence = "cargo test -p platter-dsp pattern; cargo test -p platter-engine --test pattern_player; synthesised sounds, nothing listened to, settings of the player not kept, see docs/behavior/pattern-player.md" },
 ]
 
 [[area]]

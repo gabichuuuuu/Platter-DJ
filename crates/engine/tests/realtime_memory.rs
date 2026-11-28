@@ -32,6 +32,7 @@ fn commands() -> Vec<Command> {
     use DeckId::{A, B, C, D};
     let one = FxUnit::ALL[0];
     let two = FxUnit::ALL[1];
+    let three = FxUnit::ALL[2];
     vec![
         // The mix recorder takes the master through all of it, with a cut halfway.
         Command::RecorderToggle,
@@ -104,6 +105,20 @@ fn commands() -> Vec<Command> {
             unit: two,
             routing: FxRouting::PostFader,
         },
+        // The pattern player of unit 3 plays over deck C and ducks it.
+        Command::MixerFxAssignToggle {
+            deck: C,
+            unit: three,
+        },
+        Command::FxUnitModeSet {
+            unit: three,
+            mode: UnitMode::Pattern,
+        },
+        Command::FxPatternDuckSet {
+            unit: three,
+            amount: 0.8,
+        },
+        Command::FxPatternPlayToggle { unit: three },
         Command::MixerEffectSelect {
             deck: A,
             effect: EffectKind::Gater,
@@ -839,6 +854,11 @@ fn process_neither_allocates_nor_frees() {
         kind: DeckKind::Track,
     });
     run(&mut rig, 5);
+    // The pattern player stops and rings out, so the pitch below is that of the deck alone.
+    rig.send(Command::FxPatternPlayToggle {
+        unit: FxUnit::ALL[2],
+    });
+    run(&mut rig, 300);
 
     // Key lock engaged for long enough to hold, with no jump: its pitch shows that the
     // stretch played what was counted.

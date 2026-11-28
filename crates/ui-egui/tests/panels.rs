@@ -2000,6 +2000,8 @@ fn effect_row_in(group: State) {
     unit.values.mode = UnitMode::Single;
     unit.single = Some(EffectKind::Delay);
     unit.values.single.controls = EffectKind::Delay.defaults();
+    let mut pattern = group.clone();
+    pattern.scene.engine.effects.units[0].values.mode = UnitMode::Pattern;
     let group_commands = [
         "fx.unit.mode.set",
         "fx.unit.dry_wet.set",
@@ -2014,7 +2016,22 @@ fn effect_row_in(group: State) {
         "fx.single.toggle",
         "fx.unit.reset",
     ];
-    for (state, commands) in [(group, &group_commands[..]), (single, &single_commands[..])] {
+    let pattern_commands = [
+        "fx.unit.mode.set",
+        "fx.pattern.play.toggle",
+        "fx.pattern.kit.set",
+        "fx.pattern.select",
+        "fx.pattern.step.toggle",
+        "fx.pattern.volume.set",
+        "fx.pattern.pitch.set",
+        "fx.pattern.decay.set",
+        "fx.pattern.duck.set",
+    ];
+    for (state, commands) in [
+        (group, &group_commands[..]),
+        (single, &single_commands[..]),
+        (pattern, &pattern_commands[..]),
+    ] {
         for language in Language::ALL {
             let stage = Stage::with_texts(&state, Texts::load(language).unwrap());
             let controls: Vec<Control> = stage

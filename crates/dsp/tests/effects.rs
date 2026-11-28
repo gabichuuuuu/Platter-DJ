@@ -351,3 +351,33 @@ fn names_round_trip() {
     }
     assert!(EffectKind::parse("Delay").is_err());
 }
+
+#[test]
+fn the_pattern_mode_of_a_chain_lays_its_sounds_over_the_input_whatever_the_dry_wet() {
+    let mut chain = Chain::new(rate());
+    let mut values = UnitValues {
+        mode: UnitMode::Pattern,
+        dry_wet: 0.0,
+        ..UnitValues::default()
+    };
+    values.pattern.steps = [1 << 4, 0, 0, 0];
+    // Stopped, once the change of mode has faded, the input passes untouched.
+    for frame in 0..4_800 {
+        chain.process(signal(frame), &values, tempo_at(frame));
+    }
+    for frame in 4_800..9_600 {
+        let input = signal(frame);
+        assert_eq!(chain.process(input, &values, tempo_at(frame)), input);
+    }
+    // Playing, the kick on the fifth step, the second beat, is heard at a dry/wet of zero.
+    values.pattern.playing = true;
+    let mut added = Vec::new();
+    for frame in 9_600..30_000 {
+        let input = signal(frame);
+        let output = chain.process(input, &values, tempo_at(frame));
+        added.push(output[0] - input[0]);
+    }
+    let beat = 24_000 - 9_600;
+    assert!(rms(&added[..beat]) < 1e-6);
+    assert!(rms(&added[beat..]) > 0.01);
+}

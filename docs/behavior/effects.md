@@ -38,7 +38,7 @@ through that unit.
   The overview counts four knobs and four keys and its legend names three of each; the
   effect reference gives each effect up to five controls.
 
-A third mode plays rhythmic patterns; it belongs to the pattern sequencer of M5.
+A third mode plays rhythmic patterns: `docs/behavior/pattern-player.md`.
 
 **Routing.** The Effects page of the preferences sets the routing of each unit:
 
@@ -104,8 +104,9 @@ or a unit is unassigned.
   its crossfader assign keys, and no mixer effect knob: its channels have no room for one. The
   mixer effect of decks A and B is turned in the four-deck layout, or by command. The
   maintainer approved this placement on its capture on 18 November 2026.
-- Each unit is in `group` or `single` mode (`fx.unit.mode.set`). A unit starts in group mode
-  with three empty slots.
+- Each unit is in `group`, `single` or `pattern` mode (`fx.unit.mode.set`), chosen in a select
+  under the title of the unit. A unit starts in group mode with three empty slots. Pattern mode
+  is the pattern player (`docs/behavior/pattern-player.md`).
 - Group mode: three slots, each with an effect (`fx.slot.effect.set`, or `none`), an amount
   from 0 to 1 (`fx.slot.amount.set`) and an on key (`fx.slot.toggle`). One dry/wet knob per
   unit, 0 to 1 (`fx.unit.dry_wet.set`).

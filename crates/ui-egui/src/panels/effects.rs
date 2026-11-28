@@ -2,9 +2,11 @@
 //! that holds the mix recorder (`super::recorder`).
 //!
 //! Components: `EffectUnit` and *Effect row* in `docs/design/DESIGN.md`; placement measured on
-//! `docs/design/screens/M4-effects.html`. Behaviour note: `docs/behavior/effects.md`.
+//! `docs/design/screens/M4-effects.html`. Behaviour notes: `docs/behavior/effects.md` and
+//! `docs/behavior/pattern-player.md`.
 
 use egui::{Align2, Rect};
+use platter_dsp::effects::pattern::{KITS, MAX_PITCH, PATTERNS, PatternSettings, STEPS, VOICES};
 use platter_engine::{Command, EffectKind, FxUnit, UnitControls, UnitMode};
 
 use crate::command::{Action, AppCommand, EffectUnits};
@@ -27,6 +29,37 @@ const COLUMN: f32 = 52.0;
 /// With four units: the width of the shortened title and the keys that switch the unit.
 const SWITCH_TITLE: f32 = 20.0;
 const SWITCH_KEY: egui::Vec2 = egui::vec2(20.0, 16.0);
+/// Pattern mode: the kit, the pattern and the play key stacked, the step keys, and the
+/// columns of its knobs.
+const STACKED: egui::Vec2 = egui::vec2(74.0, 18.0);
+const STEP: egui::Vec2 = egui::vec2(8.0, 10.0);
+const STEP_GRID_WIDTH: f32 = STEPS as f32 * (STEP.x + 1.0) - 1.0 + 3.0 * 2.0;
+const PATTERN_COLUMN: f32 = 40.0;
+
+/// The modes of a unit and the keys of their names.
+const MODES: [(UnitMode, &str); 3] = [
+    (UnitMode::Group, "effects.group"),
+    (UnitMode::Single, "effects.single"),
+    (UnitMode::Pattern, "effects.pattern"),
+];
+
+/// The names of the kits and of the patterns of the pattern player, in their order.
+const KIT_KEYS: [&str; KITS.len()] = [
+    "effects.kit_punch",
+    "effects.kit_clap",
+    "effects.kit_percussion",
+    "effects.kit_deep",
+];
+const PATTERN_KEYS: [&str; PATTERNS.len()] = [
+    "effects.pattern_four_to_the_floor",
+    "effects.pattern_open_hats",
+    "effects.pattern_half_time",
+    "effects.pattern_broken",
+    "effects.pattern_rolling",
+    "effects.pattern_shuffle",
+    "effects.pattern_kick_only",
+    "effects.pattern_fill",
+];
 
 /// The effects a selector of a unit offers, `None` first.
 const OFFERED: [Option<EffectKind>; 9] = [
@@ -149,47 +182,72 @@ fn unit(cx: &mut Cx<'_>, panel: Rect, unit: FxUnit, view: &View<'_>) {
         },
         |_| Command::FxUnitSnapshotSave { unit }.into(),
     );
-    let modes = [
-        (UnitMode::Group, "effects.group", 37.0),
-        (UnitMode::Single, "effects.single", 39.0),
-    ];
-    let mut left = PADDING;
-    for (mode, label, width) in modes {
-        let rect = Rect::from_min_size(at(left, 36.0), egui::vec2(width, 20.0));
-        left += width;
-        let text = texts.get(label);
-        let name = texts.format("effects.mode_name", &[("mode", text), ("unit", &number)]);
-        let mut spec = KeySpec::text(text);
-        spec.name = &name;
-        spec.text = Some(tokens.text.label);
-        spec.lit = (controls.values.mode == mode).then_some(tokens.color.text_primary);
-        key::key(
-            cx,
-            rect,
-            id(("fx-mode", salt, mode.name())),
-            spec,
-            Press::Click(Command::FxUnitModeSet { unit, mode }.into()),
-        );
-    }
-
-    // Dry / wet.
-    labelled_knob(
+    // Three modes do not fit as keys beside the dry/wet knob, so the mode is a select.
+    let modes: Vec<Choice<'_>> = MODES
+        .iter()
+        .map(|(_, label)| Choice {
+            label: texts.get(label),
+            enabled: true,
+        })
+        .collect();
+    let mode_name = texts.format("effects.mode_select_name", &[("unit", &number)]);
+    choice::small_select(
         cx,
-        at(84.0, 11.0),
-        id(("fx-dry-wet", salt)),
-        KnobCell {
-            label: texts.get("effects.dry_wet").to_owned(),
-            name: texts.format("effects.dry_wet_name", &[("unit", &number)]),
-            position: f64::from(controls.values.dry_wet),
-            default: f64::from(platter_dsp::effects::unit::DEFAULT_DRY_WET),
+        Rect::from_min_size(at(PADDING, 36.0), SELECTOR),
+        id(("fx-mode", salt)),
+        SelectSpec {
+            name: &mode_name,
+            choices: &modes,
+            current: MODES
+                .iter()
+                .position(|(mode, _)| *mode == controls.values.mode),
             enabled: true,
         },
-        |position| Command::FxUnitDryWetSet { unit, position }.into(),
+        |index| {
+            let mode = MODES.get(index).map_or(UnitMode::Group, |(mode, _)| *mode);
+            Command::FxUnitModeSet { unit, mode }.into()
+        },
     );
+
+    // Dry / wet, or the volume of the sounds in pattern mode, where the dry/wet does not act.
+    if controls.values.mode == UnitMode::Pattern {
+        let label = texts.get("effects.volume");
+        labelled_knob(
+            cx,
+            at(84.0, 11.0),
+            id(("fx-pattern-volume", salt)),
+            KnobCell {
+                label: label.to_owned(),
+                name: texts.format(
+                    "effects.parameter_name",
+                    &[("parameter", label), ("unit", &number)],
+                ),
+                position: f64::from(controls.values.pattern.volume),
+                default: f64::from(PatternSettings::default().volume),
+                enabled: true,
+            },
+            |level| Command::FxPatternVolumeSet { unit, level }.into(),
+        );
+    } else {
+        labelled_knob(
+            cx,
+            at(84.0, 11.0),
+            id(("fx-dry-wet", salt)),
+            KnobCell {
+                label: texts.get("effects.dry_wet").to_owned(),
+                name: texts.format("effects.dry_wet_name", &[("unit", &number)]),
+                position: f64::from(controls.values.dry_wet),
+                default: f64::from(platter_dsp::effects::unit::DEFAULT_DRY_WET),
+                enabled: true,
+            },
+            |position| Command::FxUnitDryWetSet { unit, position }.into(),
+        );
+    }
 
     match controls.values.mode {
         UnitMode::Group => group(cx, panel, unit, controls),
         UnitMode::Single => single(cx, panel, unit, controls),
+        UnitMode::Pattern => pattern(cx, panel, unit, controls),
     }
 }
 
@@ -209,8 +267,19 @@ fn labelled_knob(
     cell: KnobCell,
     make: impl FnOnce(f64) -> Action,
 ) {
+    labelled_knob_in(cx, (column, COLUMN), knob_id, cell, make);
+}
+
+/// [`labelled_knob`] in a column of `width` points.
+fn labelled_knob_in(
+    cx: &mut Cx<'_>,
+    (column, width): (egui::Pos2, f32),
+    knob_id: egui::Id,
+    cell: KnobCell,
+    make: impl FnOnce(f64) -> Action,
+) {
     let rect = Rect::from_min_size(
-        column + egui::vec2((COLUMN - KNOB) / 2.0, 0.0),
+        column + egui::vec2((width - KNOB) / 2.0, 0.0),
         egui::vec2(KNOB, KNOB),
     );
     knob(cx, rect, knob_id, &cell, make);
@@ -218,7 +287,7 @@ fn labelled_knob(
     paint::text(
         cx.painter(),
         cx.theme,
-        Rect::from_min_size(column + egui::vec2(0.0, 37.0), egui::vec2(COLUMN, 14.0)),
+        Rect::from_min_size(column + egui::vec2(0.0, 37.0), egui::vec2(width, 14.0)),
         Align2::CENTER_CENTER,
         &cell.label,
         tokens.text.label,
@@ -526,4 +595,159 @@ fn single(cx: &mut Cx<'_>, panel: Rect, unit: FxUnit, controls: &UnitControls) {
         spec,
         Press::Click(Command::FxUnitReset { unit }.into()),
     );
+}
+
+/// Pattern mode: the kit and the pattern over the play key, a row of sixteen step keys for
+/// each voice, and the knobs of pitch, decay and ducking (`docs/behavior/pattern-player.md`).
+fn pattern(cx: &mut Cx<'_>, panel: Rect, unit: FxUnit, controls: &UnitControls) {
+    let texts = cx.texts;
+    let tokens = &cx.theme.tokens;
+    let number = unit.number().to_string();
+    let values = &controls.values.pattern;
+    let left = panel.left() + SLOT_LEFT;
+    let top = panel.top();
+
+    let kits: Vec<Choice<'_>> = KIT_KEYS
+        .iter()
+        .map(|key| Choice {
+            label: texts.get(key),
+            enabled: true,
+        })
+        .collect();
+    let kit_name = texts.format("effects.kit_select_name", &[("unit", &number)]);
+    choice::small_select(
+        cx,
+        Rect::from_min_size(egui::pos2(left, top + 8.0), STACKED),
+        id(("fx-kit", unit.index())),
+        SelectSpec {
+            name: &kit_name,
+            choices: &kits,
+            current: Some(values.kit),
+            enabled: true,
+        },
+        |kit| Command::FxPatternKitSet { unit, kit }.into(),
+    );
+    let patterns: Vec<Choice<'_>> = PATTERN_KEYS
+        .iter()
+        .map(|key| Choice {
+            label: texts.get(key),
+            enabled: true,
+        })
+        .collect();
+    let pattern_name = texts.format("effects.pattern_select_name", &[("unit", &number)]);
+    choice::small_select(
+        cx,
+        Rect::from_min_size(egui::pos2(left, top + 28.0), STACKED),
+        id(("fx-pattern", unit.index())),
+        SelectSpec {
+            name: &pattern_name,
+            choices: &patterns,
+            current: Some(controls.pattern),
+            enabled: true,
+        },
+        |pattern| Command::FxPatternSelect { unit, pattern }.into(),
+    );
+    let label = texts.get("effects.play");
+    let play_name = texts.format("effects.play_name", &[("unit", &number)]);
+    let mut spec = KeySpec::text(label);
+    spec.name = &play_name;
+    spec.text = Some(tokens.text.label);
+    spec.lit = values.playing.then_some(tokens.color.text_primary);
+    key::key(
+        cx,
+        Rect::from_min_size(egui::pos2(left, top + 48.0), STACKED),
+        id(("fx-play", unit.index())),
+        spec,
+        Press::Click(Command::FxPatternPlayToggle { unit }.into()),
+    );
+
+    // The steps: a row for each voice, the four beats of the bar a little apart.
+    let grid_left = left + STACKED.x + 8.0;
+    for voice in 0..VOICES {
+        let voice_number = (voice + 1).to_string();
+        for step in 0..STEPS {
+            let x = grid_left + step as f32 * (STEP.x + 1.0) + (step / 4) as f32 * 2.0;
+            let y = top + 13.0 + voice as f32 * (STEP.y + 2.0);
+            let name = texts.format(
+                "effects.step_name",
+                &[
+                    ("step", &(step + 1).to_string()),
+                    ("voice", &voice_number),
+                    ("unit", &number),
+                ],
+            );
+            let mut spec = KeySpec::text("");
+            spec.name = &name;
+            spec.lit = values
+                .hits(voice, step)
+                .then_some(tokens.color.text_primary);
+            key::key(
+                cx,
+                Rect::from_min_size(egui::pos2(x, y), STEP),
+                id(("fx-step", unit.index(), voice * STEPS + step)),
+                spec,
+                Press::Click(Command::FxPatternStepToggle { unit, voice, step }.into()),
+            );
+        }
+    }
+
+    // Pitch, from -12 to +12 semitones across the knob; decay; ducking.
+    let defaults = PatternSettings::default();
+    let max = f64::from(MAX_PITCH);
+    let knobs = [
+        (
+            "effects.pitch",
+            (f64::from(values.pitch) / max + 1.0) / 2.0,
+            (f64::from(defaults.pitch) / max + 1.0) / 2.0,
+        ),
+        (
+            "effects.decay",
+            f64::from(values.decay),
+            f64::from(defaults.decay),
+        ),
+        (
+            "effects.duck",
+            f64::from(values.duck),
+            f64::from(defaults.duck),
+        ),
+    ];
+    let knobs_left = grid_left + STEP_GRID_WIDTH + 8.0;
+    for (index, (key_name, position, default)) in knobs.into_iter().enumerate() {
+        let label = texts.get(key_name);
+        labelled_knob_in(
+            cx,
+            (
+                egui::pos2(knobs_left + PATTERN_COLUMN * index as f32, top + 11.0),
+                PATTERN_COLUMN,
+            ),
+            id(("fx-pattern-knob", unit.index(), index)),
+            KnobCell {
+                label: label.to_owned(),
+                name: texts.format(
+                    "effects.parameter_name",
+                    &[("parameter", label), ("unit", &number)],
+                ),
+                position,
+                default,
+                enabled: true,
+            },
+            move |position| {
+                match index {
+                    0 => Command::FxPatternPitchSet {
+                        unit,
+                        semitones: (position * 2.0 - 1.0) * max,
+                    },
+                    1 => Command::FxPatternDecaySet {
+                        unit,
+                        amount: position,
+                    },
+                    _ => Command::FxPatternDuckSet {
+                        unit,
+                        amount: position,
+                    },
+                }
+                .into()
+            },
+        );
+    }
 }
