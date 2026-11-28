@@ -8,6 +8,7 @@ mod common;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::{RATE, Rig, rate};
 use platter_core::{Bpm, DeckId, SampleRate};
@@ -943,6 +944,109 @@ fn a_cell_of_a_set_is_loaded_with_the_settings_the_set_kept() {
 }
 
 #[test]
+fn a_cell_of_a_set_whose_file_is_gone_is_left_empty() {
+    let mut rig = remix_rig();
+    let at = cell(1, 3);
+    load(&mut rig, at, sample_file("replaced", &sine(440.0, 0.5)));
+    let gone = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("remix-no-such-file.wav");
+    rig.send(Command::RemixCellRestore {
+        deck: A,
+        at,
+        path: gone,
+        restore: CellRestore {
+            mode: CellMode::Loop,
+            bpm: None,
+            gain_db: 0.0,
+            gate: false,
+            reverse: false,
+        },
+    });
+    let events = rig.engine.wait_for_loads();
+    assert!(
+        matches!(events.as_slice(), [Event::RemixLoadFailed { deck: A, .. }]),
+        "{events:?}"
+    );
+    assert!(rig.engine.snapshot().decks[0].remix.cells[1][3].is_none());
+}
+
+/// Counts the tracks it is given.
+struct Counting(AtomicUsize);
+
+impl Analyser for Counting {
+    fn analyse(&self, samples: &[f32], rate: SampleRate) -> TrackAnalysis {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Steady.analyse(samples, rate)
+    }
+}
+
+#[test]
+fn a_cell_of_a_set_is_not_analysed() {
+    let analyser = Arc::new(Counting(AtomicUsize::new(0)));
+    let (engine, processor) = Engine::with_analyser(rate(), analyser.clone());
+    let mut rig = Rig { engine, processor };
+    rig.send(Command::DeckTypeSet {
+        deck: A,
+        kind: DeckKind::Remix,
+    });
+    let path = sample_file("unanalysed", &sine(440.0, 0.5));
+    load(&mut rig, cell(0, 0), path.clone());
+    assert_eq!(analyser.0.load(Ordering::SeqCst), 1);
+    rig.send(Command::RemixCellRestore {
+        deck: A,
+        at: cell(0, 1),
+        path,
+        restore: CellRestore {
+            mode: CellMode::Loop,
+            bpm: None,
+            gain_db: 2.0,
+            gate: false,
+            reverse: false,
+        },
+    });
+    assert!(rig.engine.wait_for_loads().is_empty());
+    assert_eq!(analyser.0.load(Ordering::SeqCst), 1);
+    let restored = rig.engine.snapshot().decks[0].remix.cells[0][1]
+        .clone()
+        .unwrap();
+    assert_eq!((restored.bpm, restored.gain_db), (None, 2.0));
+}
+
+#[test]
+fn a_whole_set_loads_at_once_into_a_deck_that_held_samples() {
+    let mut rig = remix_rig();
+    let path = sample_file("whole-set", &sine(440.0, 0.25));
+    for slot in 0..4 {
+        load(&mut rig, cell(slot, 0), path.clone());
+    }
+    // Every cell of the grid, sent in one go as the application does, with no audio between.
+    for slot in 0..4 {
+        for index in 0..16 {
+            rig.send(Command::RemixCellRestore {
+                deck: A,
+                at: cell(slot, index),
+                path: path.clone(),
+                restore: CellRestore {
+                    mode: CellMode::OneShot,
+                    bpm: None,
+                    gain_db: -1.0,
+                    gate: false,
+                    reverse: false,
+                },
+            });
+        }
+    }
+    assert!(rig.engine.wait_for_loads().is_empty());
+    rig.run(0.1);
+    let remix = &rig.engine.snapshot().decks[0].remix;
+    for slot in &remix.cells {
+        for info in slot {
+            let info = info.as_ref().unwrap();
+            assert_eq!((info.mode, info.gain_db), (CellMode::OneShot, -1.0));
+        }
+    }
+}
+
+#[test]
 fn the_commands_parse_their_parameters() {
     let parse = |id: &str, pairs: &[(&str, &str)]| {
         let args: Args = pairs
@@ -1014,6 +1118,50 @@ fn the_commands_parse_their_parameters() {
         Ok(Command::RemixQuantizeSet { beats: Some(8), .. })
     ));
     assert!(parse("remix.quantize.set", &[("deck", "a"), ("beats", "3")]).is_err());
+    let restore = |bpm: &str, trigger: &str, play: &str| {
+        parse(
+            "remix.cell.restore",
+            &[
+                ("deck", "a"),
+                ("slot", "2"),
+                ("cell", "3"),
+                ("path", "kick.wav"),
+                ("mode", "loop"),
+                ("bpm", bpm),
+                ("db", "-3"),
+                ("trigger", trigger),
+                ("play", play),
+            ],
+        )
+    };
+    assert!(matches!(
+        restore("0", "gate", "reverse"),
+        Ok(Command::RemixCellRestore {
+            at: CellId { slot: 1, cell: 2 },
+            restore: CellRestore {
+                bpm: None,
+                gate: true,
+                reverse: true,
+                ..
+            },
+            ..
+        })
+    ));
+    assert!(matches!(
+        restore("128", "latch", "forward"),
+        Ok(Command::RemixCellRestore {
+            restore: CellRestore {
+                bpm: Some(_),
+                gate: false,
+                reverse: false,
+                ..
+            },
+            ..
+        })
+    ));
+    assert!(restore("10", "latch", "forward").is_err());
+    assert!(restore("0", "hold", "forward").is_err());
+    assert!(restore("0", "latch", "backward").is_err());
 }
 
 /// A loop at `hz` playing in slot 1 of a remix deck.

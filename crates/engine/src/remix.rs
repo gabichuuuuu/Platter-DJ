@@ -267,11 +267,12 @@ pub(crate) fn write_capture(
 
 /// Decodes `path` for a cell, on the worker that loads it. The length the file declares is
 /// checked before it is decoded, and the decoded length after. With `autogain` the cell gets
-/// the gain that brings the sample to the loudness of autogain.
+/// the gain that brings the sample to the loudness of autogain. Without an analyser nothing is
+/// analysed: a cell of a set takes the tempo and the gain the set kept.
 pub(crate) fn decode_sample(
     path: &Path,
     memory: Option<TrackMemory>,
-    analyser: &dyn Analyser,
+    analyser: Option<&dyn Analyser>,
     autogain: bool,
 ) -> Result<DecodedSample, String> {
     let too_long = || format!("a sample is at most {MAX_SAMPLE_SECONDS:.0} seconds long");
@@ -302,7 +303,9 @@ pub(crate) fn decode_sample(
     let stereo = decoded.into_stereo();
     let stored = memory.and_then(|memory| memory.grid.bpm());
     // One analysis for whatever the memory of the track does not give.
-    let analysis = (autogain || stored.is_none()).then(|| analyser.analyse(&stereo, rate));
+    let analysis = analyser
+        .filter(|_| autogain || stored.is_none())
+        .map(|analyser| analyser.analyse(&stereo, rate));
     let bpm = stored.or_else(|| {
         analysis
             .as_ref()

@@ -184,14 +184,15 @@ sample captured from a deck or from the loop recorder is written as a WAV file i
 `Samples` beside the library when it is captured, named after the sample with the first number
 free (*Loop recorder 1.wav*); the snapshot gives each cell its file. A capture that cannot be
 written fails with the error, as one that cannot be read does, rather than leave a cell no set
-can keep. `remix.cell.restore` loads a cell of a set with the settings the set kept, in place
-of those the decode would give.
+can keep. `remix.cell.restore` empties the cell first and loads into it a sample of a set with
+the settings the set kept, in place of those the decode would give; the sample is not analysed,
+since the set gives its tempo and its gain.
 
 The header of a remix deck saves and loads its set where the manual drags titles between the
 header and the browser. *Save* opens a field for the name (`remix.set.name`); Enter saves the
 cells with a file under it (`remix.set.save`), and Escape or a press elsewhere closes the field
-and saves nothing. A cell whose capture has no file, while no folder of samples is set, is left
-out and the log says how many. *Set* lists the sets of the library by name; picking one
+and saves nothing. A cell whose capture has no file, while no folder of samples is set, and a
+cell whose file is still being decoded are left out, and the log says how many. *Set* lists the sets of the library by name; picking one
 (`remix.set.load`) makes the deck a remix deck, loads each cell of the set with its settings and
 empties every other cell, stopping what played there. The title of the header is the set the
 deck saved or loaded last, for the session; a deck that has neither is *Remix deck*. A file of

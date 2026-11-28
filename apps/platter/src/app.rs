@@ -14,19 +14,15 @@ use platter_audio_io::{
     Sink, Source, StreamRequest,
 };
 use platter_core::log::{Level, Logger};
-use platter_core::{Bpm, DeckId, SampleRate};
+use platter_core::{DeckId, SampleRate};
 use platter_device_io::ClockMessages;
 use platter_engine::command::{Args, CommandSpec, SPECS};
 use platter_engine::midi_clock::{ClockFeed, ClockFollower, ClockMessage};
 use platter_engine::{
-    CellId, CellMode, CellRestore, Command, DeckKind, Engine, EngineError, Event, FxUnit,
-    InputFeed, InputTarget, MAX_CELL_GAIN_DB, PlatterAnalyser, Processor, Recall, RecordingNames,
-    StemRecall, TempoRange,
+    Command, DeckKind, Engine, EngineError, Event, FxUnit, InputFeed, InputTarget, PlatterAnalyser,
+    Processor, Recall, RecordingNames, StemRecall, TempoRange,
 };
-use platter_library::{
-    Library, LibraryError, REMIX_CELLS, REMIX_SLOTS, RemixSet, RemixSetCell, SqliteLibrary,
-    Timestamp, back_up,
-};
+use platter_library::{Library, LibraryError, RemixSet, SqliteLibrary, Timestamp, back_up};
 use platter_mcp::json::Value as McpValue;
 use platter_mcp::{Host, Server};
 use platter_ui_egui::collection::Collection;
@@ -2095,78 +2091,32 @@ impl PlatterApp {
     /// Keeps the cells of `deck` that have a file as the remix set `name`:
     /// `docs/behavior/remix-deck.md`, *Remix sets*.
     fn save_remix_set(&mut self, deck: DeckId, name: &str) {
-        let snapshot = self.engine.snapshot();
-        let mut cells = Vec::new();
-        let mut without_file = 0;
-        for (slot, column) in snapshot.decks[deck.index()].remix.cells.iter().enumerate() {
-            for (cell, info) in column.iter().enumerate() {
-                let Some(info) = info else {
-                    continue;
-                };
-                let Some(path) = &info.path else {
-                    without_file += 1;
-                    continue;
-                };
-                cells.push(RemixSetCell {
-                    slot,
-                    cell,
-                    path: path.to_path_buf(),
-                    one_shot: info.mode == CellMode::OneShot,
-                    bpm: info.bpm.map(Bpm::value),
-                    gain_db: info.gain_db,
-                    gate: info.gate,
-                    reverse: info.reverse,
-                });
-            }
-        }
-        if without_file > 0 {
+        let kept = crate::remix_sets::kept_cells(&self.engine.snapshot().decks[deck.index()].remix);
+        if kept.without_file > 0 {
             self.log(
                 Level::Warning,
                 &format!(
-                    "remix set {name}: {without_file} captured samples have no file and are left out"
+                    "remix set {name}: {} captured samples have no file and are left out",
+                    kept.without_file
                 ),
             );
         }
-        self.browser.save_remix_set(name.to_owned(), cells);
+        if kept.loading > 0 {
+            self.log(
+                Level::Warning,
+                &format!(
+                    "remix set {name}: {} cells still loading are left out",
+                    kept.loading
+                ),
+            );
+        }
+        self.browser.save_remix_set(name.to_owned(), kept.cells);
     }
 
-    /// Loads a remix set read from the library into `deck`: the deck becomes a remix deck, each
-    /// cell of the set takes its file with the settings kept, and every other cell is emptied.
+    /// Loads a remix set read from the library into `deck`.
     fn load_remix_set(&mut self, deck: DeckId, set: &RemixSet) {
-        self.dispatch(Action::Engine(Command::DeckTypeSet {
-            deck,
-            kind: DeckKind::Remix,
-        }));
-        for slot in 0..REMIX_SLOTS {
-            for cell in 0..REMIX_CELLS {
-                let Some(at) = CellId::new(slot, cell) else {
-                    continue;
-                };
-                let kept = set
-                    .cells
-                    .iter()
-                    .find(|kept| kept.slot == slot && kept.cell == cell);
-                let command = match kept {
-                    Some(kept) => Command::RemixCellRestore {
-                        deck,
-                        at,
-                        path: kept.path.clone(),
-                        restore: CellRestore {
-                            mode: if kept.one_shot {
-                                CellMode::OneShot
-                            } else {
-                                CellMode::Loop
-                            },
-                            bpm: kept.bpm.and_then(|bpm| Bpm::new(bpm).ok()),
-                            gain_db: kept.gain_db.clamp(-MAX_CELL_GAIN_DB, MAX_CELL_GAIN_DB),
-                            gate: kept.gate,
-                            reverse: kept.reverse,
-                        },
-                    },
-                    None => Command::RemixCellClear { deck, at },
-                };
-                self.dispatch(Action::Engine(command));
-            }
+        for command in crate::remix_sets::load_commands(deck, set) {
+            self.dispatch(Action::Engine(command));
         }
     }
 
