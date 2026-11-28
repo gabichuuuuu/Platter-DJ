@@ -161,6 +161,28 @@ The snapshot holds, for each deck, the name, mode, tempo, gain, trigger mode and
 cell, the cell each slot plays and the one it waits to start, and the volume, mute, filter,
 effect send, cue and punch of each slot.
 
+### Remix sets
+
+The manual, *Creating Remix Sets* (read again 28 Nov 2026, with *Preferences*, *Remix Decks page*),
+saves a set by renaming it in the header of the deck from *New Remix Set* and dragging the title
+into the list of all remix sets of the collection; the samples of the set are then kept as samples
+of the collection as well. A set is loaded by dragging it onto a deck, which becomes a remix deck,
+and exported from its menu in that list. The preference of auto-save saves the set on any change,
+overwriting the one kept before, and with it off the changes are dropped; the manual does not say
+what a second save by hand under the same name does, what a set holds besides its samples, or where
+a captured sample is written.
+
+Platter keeps a set in the library (`docs/decisions/0049-remix-sets.md`): its name and, for
+each cell with a sample, the file, one-shot or loop, the tempo, the gain, gate and reverse. The
+controls of the slots and the quantize are not part of a set, so loading one leaves them where
+the DJ has them. A save under a name kept already, compared without case, replaces that set. A
+sample captured from a deck or from the loop recorder will be written as a WAV file into the
+folder `Samples` beside the library when it is captured.
+
+- **Not yet:** saving the grid of a deck as a set and loading a set into a deck, the samples of
+  a set as samples of the collection, renaming the set in the header, export and import, and
+  the auto-save.
+
 ## Differences
 
 - **The grid on the screen.** A remix deck shows its grid in the place of everything under its
