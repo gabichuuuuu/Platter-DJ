@@ -452,6 +452,13 @@ Height 32px, `surface-panel` fill, `line-divider` bottom border, `space-4` side 
 ##### Behaviour
 
 - Status dots never carry meaning alone: every dot has its label.
+- Without a device the same indicators stay, each with `--`: `-- kHz`, Latency, Load and Dropouts. The dropout counter cannot be
+  reset then.
+- Latency and load keep the room of their widest usual value (`00.0 ms`, `100%`), so a reading that gains a digit does not move the
+  indicators after it. A wider value (100 ms and more) widens its room. The rate keeps no room: it does not change while the device
+  plays.
+- Signed readings (the tempo offset) keep the room of their sign at zero, and the plus and minus signs are as wide as each other, so the
+  reading does not move when it crosses zero.
 - The settings button emits `app.settings.open`; the dropout counter emits `audio.dropouts.reset`.
 - Values come from the state snapshot and refresh at the UI frame rate.
 

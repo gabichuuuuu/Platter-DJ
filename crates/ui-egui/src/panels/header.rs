@@ -98,7 +98,9 @@ pub fn header(cx: &mut Cx<'_>, rect: Rect, view: &View<'_>, state: &ViewState) {
     // The indicators, left to right. Each returns where the next one starts.
     let mut x = name.right() + 2.0 * gap + 1.0;
     let line = |x: f32| Rect::from_min_max(egui::pos2(x, rect.top()), rect.max);
-    let pair = |x: f32, name: &str, value: &str, ink| {
+    // Each value keeps the room of `widest`, so a reading that gains a digit (9.9 ms to
+    // 10.0 ms) does not push the indicators after it.
+    let pair = |x: f32, name: &str, value: &str, widest: &str, ink| {
         let mut right = x;
         if !name.is_empty() {
             let drawn = paint::text(
@@ -112,7 +114,7 @@ pub fn header(cx: &mut Cx<'_>, rect: Rect, view: &View<'_>, state: &ViewState) {
             );
             right = drawn.right() + tokens.space.s2 + tokens.space.s1;
         }
-        paint::text(
+        let drawn = paint::text(
             painter,
             theme,
             line(right),
@@ -120,10 +122,20 @@ pub fn header(cx: &mut Cx<'_>, rect: Rect, view: &View<'_>, state: &ViewState) {
             value,
             readout,
             ink,
-        )
-        .right()
+        );
+        // Kerning makes values of the same digits differ by a fraction of a pixel; only a
+        // value that is really wider, such as 100 ms of latency, widens its room.
+        let room = paint::text_width(painter, theme, widest, readout);
+        if drawn.width() > room + 1.0 {
+            drawn.right()
+        } else {
+            right + room
+        }
     };
     let none = cx.t("header.none");
+    // The rate holds still while the device plays, so only latency and load keep room.
+    let latency_widest = cx.tf("header.latency_value", &[("value", "00.0")]);
+    let load_widest = cx.tf("header.load_value", &[("value", "100")]);
     match &view.audio.state {
         AudioState::Running(stream) => {
             painter.circle_filled(egui::pos2(x + 4.0, middle), 4.0, color.status_ok);
@@ -142,12 +154,18 @@ pub fn header(cx: &mut Cx<'_>, rect: Rect, view: &View<'_>, state: &ViewState) {
                 "header.rate_value",
                 &[("value", &format::kilohertz(stream.sample_rate))],
             );
-            x = pair(x, "", &rate, color.text_primary) + gap;
+            x = pair(x, "", &rate, "", color.text_primary) + gap;
             let latency = cx.tf(
                 "header.latency_value",
                 &[("value", &format!("{:.1}", stream.latency_ms))],
             );
-            x = pair(x, cx.t("header.latency"), &latency, color.text_primary) + gap;
+            x = pair(
+                x,
+                cx.t("header.latency"),
+                &latency,
+                &latency_widest,
+                color.text_primary,
+            ) + gap;
             let percent = (stream.load * 100.0).round().clamp(0.0, 999.0);
             let load = cx.tf("header.load_value", &[("value", &format!("{percent:.0}"))]);
             let ink = if stream.load > HIGH_LOAD {
@@ -155,7 +173,7 @@ pub fn header(cx: &mut Cx<'_>, rect: Rect, view: &View<'_>, state: &ViewState) {
             } else {
                 color.text_primary
             };
-            x = pair(x, cx.t("header.load"), &load, ink) + gap;
+            x = pair(x, cx.t("header.load"), &load, &load_widest, ink) + gap;
             x = dropouts(cx, x, rect, stream.dropouts) + gap;
         }
         AudioState::Stopped(problem) => {
@@ -174,8 +192,12 @@ pub fn header(cx: &mut Cx<'_>, rect: Rect, view: &View<'_>, state: &ViewState) {
                 color.text_primary,
             );
             x = drawn.right() + gap;
-            for name in ["header.rate", "header.latency", "header.load"] {
-                x = pair(x, cx.t(name), none, color.text_primary) + gap;
+            // The same indicators as while the device plays, with no value; nothing changes
+            // here, so they need no room to grow.
+            let rate = cx.tf("header.rate_value", &[("value", none)]);
+            x = pair(x, "", &rate, "", color.text_primary) + gap;
+            for name in ["header.latency", "header.load", "header.dropouts"] {
+                x = pair(x, cx.t(name), none, "", color.text_primary) + gap;
             }
         }
     }

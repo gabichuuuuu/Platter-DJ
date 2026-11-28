@@ -54,11 +54,15 @@ pub fn bpm(value: f64) -> String {
     format!("{value:.2}")
 }
 
-/// A tempo offset in per cent with its sign: `+2.5`, `-0.8`, `0.0`.
+/// Stands where the sign goes in a signed reading that has none. The tabular readouts lay it
+/// out as an invisible sign, so the reading keeps its width when it crosses zero.
+pub const NO_SIGN: char = '\u{2007}';
+
+/// A tempo offset in per cent with its sign: `+2.5`, `-0.8`, and zero with room for a sign.
 pub fn signed_percent(fraction: f64) -> String {
     let percent = fraction * 100.0;
     if percent.abs() < 0.05 {
-        "0.0".to_owned()
+        format!("{NO_SIGN}0.0")
     } else {
         format!("{percent:+.1}")
     }
@@ -126,7 +130,7 @@ mod tests {
     fn offsets_carry_their_sign_and_zero_has_none() {
         assert_eq!(signed_percent(-0.008), "-0.8");
         assert_eq!(signed_percent(0.025), "+2.5");
-        assert_eq!(signed_percent(0.0001), "0.0");
+        assert_eq!(signed_percent(0.0001), "\u{2007}0.0");
         assert_eq!(decibels(-6.5), "-6.5");
         assert_eq!(decibels(3.0), "+3.0");
         assert_eq!(decibels(-0.01), "0.0");

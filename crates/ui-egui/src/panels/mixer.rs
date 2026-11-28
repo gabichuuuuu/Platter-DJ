@@ -282,7 +282,9 @@ impl ChannelLayout {
             }),
             key: egui::vec2(24.0, 272.0),
             eq: EQ_TOPS.map(|top| egui::vec2(16.0, top)),
-            kill: egui::vec2(47.0, 19.0),
+            // Centred between the knob, which ends at 56, and the meter at 94: `space-2` on
+            // either side of the widest key.
+            kill: egui::vec2(44.0, 19.0),
             // The meter runs beside the equaliser, from the top of the high knob to the name
             // of the low one; its clip cell takes the first 6px.
             meter: Rect::from_min_max(
