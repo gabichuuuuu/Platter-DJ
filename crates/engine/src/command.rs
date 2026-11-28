@@ -19,6 +19,7 @@ use platter_dsp::eq::EqModel;
 use platter_dsp::filter::FilterModel;
 
 use crate::effects::{FxRouting, FxUnit, KEYS, KNOBS, UNITS, index_of};
+use crate::remix::CellRestore;
 pub use crate::rt::MAX_KEY_SHIFT;
 use crate::rt::{
     CELLS as REMIX_CELLS, CellId, CellMode, DeckKind, InputSource, InputTarget, LoopSource, Output,
@@ -383,6 +384,14 @@ pub enum Command {
         deck: DeckId,
         at: CellId,
         path: PathBuf,
+    },
+    /// Decodes a file of a saved set into a cell, with the settings the set kept for it:
+    /// `docs/behavior/remix-deck.md`, *Remix sets*.
+    RemixCellRestore {
+        deck: DeckId,
+        at: CellId,
+        path: PathBuf,
+        restore: CellRestore,
     },
     RemixCellClear {
         deck: DeckId,
@@ -817,6 +826,7 @@ const REMIX_SLOT: ParamSpec = number("slot", 1.0, REMIX_SLOTS as f64);
 const REMIX_CELL: ParamSpec = number("cell", 1.0, REMIX_CELLS as f64);
 const CELL_MODES: &[&str] = &["loop", "one_shot"];
 const TRIGGER_MODES: &[&str] = &["latch", "gate"];
+const PLAY_DIRECTIONS: &[&str] = &["forward", "reverse"];
 const QUANTIZE_SIZES: &[&str] = &["none", "1", "2", "4", "8", "16"];
 /// The most the gain of a cell moves either way, in decibels.
 pub const MAX_CELL_GAIN_DB: f64 = 12.0;
@@ -1510,6 +1520,30 @@ pub const SPECS: &[CommandSpec] = &[
         id: "remix.cell.load",
         label: "Load a sample into a cell",
         params: &[DECK, REMIX_SLOT, REMIX_CELL, path("path")],
+    },
+    CommandSpec {
+        id: "remix.cell.restore",
+        label: "Load a cell of a remix set",
+        params: &[
+            DECK,
+            REMIX_SLOT,
+            REMIX_CELL,
+            path("path"),
+            ParamSpec {
+                name: "mode",
+                kind: ParamKind::Choice(CELL_MODES),
+            },
+            number("bpm", 0.0, Bpm::MAX),
+            number("db", -MAX_CELL_GAIN_DB, MAX_CELL_GAIN_DB),
+            ParamSpec {
+                name: "trigger",
+                kind: ParamKind::Choice(TRIGGER_MODES),
+            },
+            ParamSpec {
+                name: "play",
+                kind: ParamKind::Choice(PLAY_DIRECTIONS),
+            },
+        ],
     },
     CommandSpec {
         id: "remix.cell.clear",
@@ -2299,6 +2333,23 @@ impl Reader<'_> {
         })
     }
 
+    /// The place of the value of `param` among `choices`.
+    fn choice(
+        &self,
+        param: &'static str,
+        choices: &'static [&'static str],
+        expected: &'static str,
+    ) -> Result<usize, CommandError> {
+        let text = self.text(param)?;
+        choices
+            .iter()
+            .position(|choice| *choice == text)
+            .ok_or(CommandError::Value(ValueError::UnknownChoice {
+                name: param,
+                expected,
+            }))
+    }
+
     fn cell_mode(&self) -> Result<CellMode, CommandError> {
         CellMode::parse(self.text("mode")?).ok_or(CommandError::Value(ValueError::UnknownChoice {
             name: "mode",
@@ -2844,6 +2895,26 @@ impl Command {
                 deck: read.deck()?,
                 at: read.cell()?,
             },
+            "remix.cell.restore" => Self::RemixCellRestore {
+                deck: read.deck()?,
+                at: read.cell()?,
+                path: PathBuf::from(read.text("path")?),
+                restore: CellRestore {
+                    mode: read.cell_mode()?,
+                    // A tempo of 0 is a cell that plays at its own speed.
+                    bpm: {
+                        let bpm = read.number("bpm")?;
+                        if bpm == 0.0 {
+                            None
+                        } else {
+                            Some(Bpm::new(bpm)?)
+                        }
+                    },
+                    gain_db: read.number("db")?,
+                    gate: read.choice("trigger", TRIGGER_MODES, "latch, gate")? == 1,
+                    reverse: read.choice("play", PLAY_DIRECTIONS, "forward, reverse")? == 1,
+                },
+            },
             "remix.cell.trigger" => Self::RemixCellTrigger {
                 deck: read.deck()?,
                 at: read.cell()?,
@@ -3119,6 +3190,7 @@ impl Command {
             Self::DeckTypeSet { .. } => "deck.type.set",
             Self::RemixCellLoad { .. } => "remix.cell.load",
             Self::RemixCellClear { .. } => "remix.cell.clear",
+            Self::RemixCellRestore { .. } => "remix.cell.restore",
             Self::RemixCellTrigger { .. } => "remix.cell.trigger",
             Self::RemixCellModeSet { .. } => "remix.cell.mode.set",
             Self::RemixCellRelease { .. } => "remix.cell.release",

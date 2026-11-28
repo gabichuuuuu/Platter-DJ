@@ -55,7 +55,7 @@ pub use platter_stems::{
     WeightsError, install_spleeter, load_spleeter,
 };
 pub use recorder::{MIN_SPLIT_BYTES, RecorderSnapshot, RecordingNames, SPLIT_BYTES};
-pub use remix::{CellInfo, RemixSnapshot};
+pub use remix::{CellInfo, CellRestore, RemixSnapshot};
 pub use render::{MAX_RENDER_SECONDS, RenderError, RenderPlan, RenderReport, TimedCommand, render};
 pub use rt::{
     CellId, CellMode, DeckKind, INPUT_CHANNELS, InputFeed, InputSource, InputTarget, LOOP_BARS,

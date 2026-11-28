@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::path::PathBuf;
+
 use common::{RATE, Rig, sine_file};
 use platter_core::{Bpm, DeckId};
 use platter_engine::DeckKind;
@@ -160,14 +162,26 @@ fn the_loop_is_captured_into_a_cell_of_a_remix_deck() {
         Err(EngineError::NoLoopToCapture)
     ));
     let mut rig = recorded_a("loop-capture");
+    let samples = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("loop-capture-samples");
+    let _ = std::fs::remove_dir_all(&samples);
+    rig.engine.set_samples_folder(Some(samples.clone()));
     rig.send(capture);
     // A bar at 48 kHz is two chunks of the copy: two blocks.
     rig.run(0.05);
-    let events = rig.engine.poll();
+    let events = rig.engine.wait_for_loads();
     assert!(events.is_empty(), "{events:?}");
     let info = rig.engine.snapshot().decks[1].remix.cells[1][2]
         .clone()
         .unwrap();
+    // The copy is written as a file a set can name, as long as the loop.
+    let written = info.path.clone().unwrap();
+    assert_eq!(&*written, samples.join("Loop recorder 1.wav"));
+    let decoded = platter_decode::decode_file(&written).unwrap();
+    assert!(
+        (decoded.seconds() - BAR_120).abs() < 1e-3,
+        "{}",
+        decoded.seconds()
+    );
     assert!((info.seconds - BAR_120).abs() < 1e-9, "{}", info.seconds);
     assert_eq!(info.bpm, Some(Bpm::new(120.0).unwrap()));
     assert_eq!(&*info.name, "Loop recorder");
@@ -179,7 +193,14 @@ fn the_loop_is_captured_into_a_cell_of_a_remix_deck() {
         at: CellId::new(0, 0).unwrap(),
     });
     rig.run(0.05);
-    assert!(rig.engine.poll().is_empty());
+    assert!(rig.engine.wait_for_loads().is_empty());
+    assert_eq!(
+        rig.engine.snapshot().decks[0].remix.cells[0][0]
+            .as_ref()
+            .and_then(|cell| cell.path.clone())
+            .as_deref(),
+        Some(samples.join("Loop recorder 2.wav").as_path())
+    );
     rig.send(Command::DeckTypeSet {
         deck: A,
         kind: DeckKind::Remix,

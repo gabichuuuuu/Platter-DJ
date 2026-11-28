@@ -788,6 +788,7 @@ pub fn two_deck_stems() -> Scene {
 fn remix_grid() -> RemixSnapshot {
     let cell = |name: &str, mode, bpm: Option<f64>| {
         Some(CellInfo {
+            path: None,
             name: Arc::from(name),
             mode,
             bpm: bpm.and_then(|bpm| Bpm::new(bpm).ok()),

@@ -13,8 +13,8 @@ use common::{RATE, Rig, rate};
 use platter_core::{Bpm, DeckId, SampleRate};
 use platter_engine::command::{Args, Value};
 use platter_engine::{
-    AnalysedTempo, Analyser, CellId, CellMode, Command, DeckKind, EffectKind, Engine, Event,
-    FxUnit, TrackAnalysis,
+    AnalysedTempo, Analyser, CellId, CellMode, CellRestore, Command, DeckKind, EffectKind, Engine,
+    Event, FxUnit, TrackAnalysis,
 };
 use platter_testkit::files::wav_pcm16;
 use platter_testkit::measure::sine_fit;
@@ -887,6 +887,59 @@ fn a_sample_longer_than_a_minute_is_refused() {
         "{events:?}"
     );
     assert!(rig.engine.snapshot().decks[0].remix.cells[0][0].is_none());
+}
+
+#[test]
+fn a_cell_of_a_set_is_loaded_with_the_settings_the_set_kept() {
+    let mut rig = remix_rig();
+    let path = sample_file("restore", &sine(440.0, 0.5));
+    let at = cell(2, 5);
+    let restore = CellRestore {
+        mode: CellMode::OneShot,
+        bpm: Some(Bpm::new(90.0).unwrap()),
+        gain_db: -6.0,
+        gate: true,
+        reverse: true,
+    };
+    rig.send(Command::RemixCellRestore {
+        deck: A,
+        at,
+        path: path.clone(),
+        restore,
+    });
+    assert!(rig.engine.wait_for_loads().is_empty());
+    let info = rig.engine.snapshot().decks[0].remix.cells[2][5]
+        .clone()
+        .unwrap();
+    assert_eq!(
+        (info.mode, info.bpm, info.gain_db, info.gate, info.reverse),
+        (CellMode::OneShot, restore.bpm, -6.0, true, true)
+    );
+    assert_eq!(info.path.as_deref(), Some(path.as_path()));
+    // A plain load names its file too, and takes the settings of the decode.
+    load(&mut rig, at, path.clone());
+    let plain = rig.engine.snapshot().decks[0].remix.cells[2][5]
+        .clone()
+        .unwrap();
+    assert_eq!(
+        (plain.mode, plain.gate, plain.reverse),
+        (CellMode::Loop, false, false)
+    );
+    assert_eq!(plain.path.as_deref(), Some(path.as_path()));
+    let loud = CellRestore {
+        gain_db: 13.0,
+        ..restore
+    };
+    assert!(
+        rig.engine
+            .dispatch(Command::RemixCellRestore {
+                deck: A,
+                at,
+                path,
+                restore: loud,
+            })
+            .is_err()
+    );
 }
 
 #[test]
