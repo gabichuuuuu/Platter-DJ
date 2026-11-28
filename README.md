@@ -160,6 +160,12 @@ Everything known to be missing, unfinished or not yet listened to.
   analysis or tapped, typed or stepped in by hand.
 - The metronome of the master clock clicks on the headphones only, so a device with two
   outputs does not play it, and nobody has listened to it.
+- An effect unit has a pattern mode, a drum machine with sounds of its own in time with the
+  master clock. Its kit, steps and knobs are not kept between sessions, and nobody has listened
+  to its sounds or to the ducking over a real track (`docs/behavior/pattern-player.md`).
+- The mix can be sent to an Icecast server by the `broadcast.toggle` command, but no page sets
+  the server yet, so the command answers that no server is set
+  (`docs/behavior/broadcasting.md`).
 - The input of a device feeds live decks and the auxiliary input, chosen on the Input page of
   the preferences; it has been measured with synthesised signals only, never with a real input
   device; a live deck shows its input, its level and its type (`docs/behavior/live-input.md`).

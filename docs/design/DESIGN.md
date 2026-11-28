@@ -123,7 +123,8 @@ Everything below belongs to M4 and M5, after the first public version:
 
 - **Waveform colour modes 2 to 4 (M4).**
 - **Components for M4:** mix and loop recorders. `screens/M4-effects.html` places them; their component sections are written before they are built. Stem lanes have theirs (`StemLanes`). The four-deck layout, the effect units, the effect assignment and the mixer effect have theirs.
-- **Components for M5:** pattern sequencer, timecode setup. The remix deck grid has its section (`RemixGrid`).
+- **Components for M5:** timecode setup. The remix deck grid has its section (`RemixGrid`), and the pattern sequencer is the
+  pattern mode of `EffectUnit`.
 - **Icons for M4 and later:** effects, stems, recording and layouts.
 
 ## Icons
@@ -1044,11 +1045,14 @@ One effect unit: FX 1 over the left deck column and FX 2 over the right one, in 
 
 ##### Anatomy (group mode, as `M4-effects.html` draws it)
 
+The screen draws the `Group` and `Single` segments of M4 in the header; the mode select below takes their place since M5.
+
 - Panel `surface-panel`, 72px tall, the width of its deck column (520 at 1440), padding 0 12px, items centred vertically, gap 8px.
 - Header, 74 × 40: the unit title (`FX 1`, 600 12/16, `text-primary`) over the mode select (74 × 20, the small `Select` of the
   effect selectors) of `Group`, `Single` and `Pattern`; three keys do not fit beside the dry/wet knob, as the two segments of
   `Group` and `Single` did. With four units the title is a two-key switch, `1 | 3` or `2 | 4`.
-- Dry / wet: a 36px `Knob` in a 52px column, its label `Dry / wet` under it (500 11/14, `text-secondary`).
+- Dry / wet: a 36px `Knob` in a 52px column that starts where the header ends, so the knob stands 8px from the mode select and the
+  column ends 6px before the first slot; its label `Dry / wet` under it (500 11/14, `text-secondary`).
 - Three slots, 116 × 42 on a 124px step. Each has a 36px amount `Knob` at the left and, 6px to its right, the effect selector
   (74 × 20, `surface-control`, the effect name 500 11/14 and the chevron of `Select`) over the `On` key (74 × 18, 600 10/12), 4px
   apart. A lit `On` key has the 3px `text-primary` strip along its top edge, as the keys of M3.
@@ -1064,11 +1068,16 @@ One effect unit: FX 1 over the left deck column and FX 2 over the right one, in 
 
 ##### Anatomy (pattern mode)
 
+Written on 28 November 2026, as the maintainer allowed, with the mode select of the header, and waiting for the maintainer's
+review; no reference screen draws it.
+Behaviour note: `docs/behavior/pattern-player.md`.
+
 - Header as in group mode. In the column of Dry / wet, which does not act in this mode, the `Volume` knob of the sounds.
 - In the place of the three slots: the kit select over the pattern select over the `Play` key, 74 × 18 each, 2px apart; 8px to
   their right, the steps: four rows of sixteen keys of 8 × 10, one row for each voice of the kit, 2px between the rows and 1px
   between the keys, 2px more between the four beats of the bar, a lit step with the strip of a lit key; 8px to their right, the
-  `Pitch`, `Decay` and `Duck` knobs, 36px in columns of 40, with their names under them.
+  `Pitch`, `Decay` and `Duck` knobs, 36px in columns of 40, with their names under them. `Pitch` has a centre detent at 0
+  semitones, and its arrows step a semitone.
 - The pattern select shows the pattern loaded last, also once its steps have been edited. No step is marked as the one playing.
 
 ##### Behaviour

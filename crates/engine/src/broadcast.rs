@@ -10,11 +10,11 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use platter_broadcast::{BITRATES, Broadcast, Server};
+use platter_broadcast::{BITRATES, Broadcast, BroadcastError, Server, SourceError};
 use platter_core::SampleRate;
 use rtrb::{Consumer, Producer};
 
@@ -103,6 +103,9 @@ pub(crate) struct Broadcaster {
     stop_wanted: bool,
     sent: Arc<AtomicU64>,
     failure: Option<String>,
+    /// The broadcast started last has gone on air: until then the length and the drops the
+    /// processor counts are those of the one before.
+    aired: bool,
 }
 
 impl Broadcaster {
@@ -117,6 +120,7 @@ impl Broadcaster {
             stop_wanted: false,
             sent: Arc::new(AtomicU64::new(0)),
             failure: None,
+            aired: false,
         }
     }
 
@@ -173,6 +177,7 @@ impl Broadcaster {
         self.stop_wanted = false;
         self.sent = sent;
         self.failure = None;
+        self.aired = false;
         Ok(())
     }
 
@@ -215,6 +220,7 @@ impl Broadcaster {
                 .is_ok()
         {
             self.tap_wanted = false;
+            self.aired = true;
         }
         if self.stop_wanted && self.state != BroadcastState::Off {
             let _ = self.stop(commands);
@@ -265,10 +271,18 @@ impl Broadcaster {
     }
 
     pub(crate) fn snapshot(&self, shared: &Shared, rate: SampleRate) -> BroadcastSnapshot {
+        let (frames, dropped) = if self.aired {
+            (
+                shared.broadcast_frames.get(),
+                shared.broadcast_dropped.get(),
+            )
+        } else {
+            (0, 0)
+        };
         BroadcastSnapshot {
             state: self.state,
-            seconds: shared.broadcast_frames.get() as f64 / rate.as_f64(),
-            dropped_frames: shared.broadcast_dropped.get(),
+            seconds: frames as f64 / rate.as_f64(),
+            dropped_frames: dropped,
             bytes_sent: self.sent.load(Ordering::Relaxed),
             failure: self.failure.clone(),
         }
@@ -295,14 +309,28 @@ struct Job {
 /// [`END_WAIT`] or the connection fails. Returns the queue.
 fn run(mut queue: Consumer<Recorded>, job: Job) -> Consumer<Recorded> {
     let server = &job.settings.server;
-    let mut broadcast =
-        match Broadcast::start(server, job.rate, job.settings.kbps, BROADCAST_TIMEOUT) {
-            Ok(broadcast) => broadcast,
-            Err(error) => {
-                let _ = job.reports.send(Report::Failed(error.to_string()));
-                return queue;
-            }
-        };
+    let cancelled = || {
+        matches!(
+            job.stop.try_recv(),
+            Ok(()) | Err(TryRecvError::Disconnected)
+        )
+    };
+    let started = Broadcast::start(
+        server,
+        job.rate,
+        job.settings.kbps,
+        BROADCAST_TIMEOUT,
+        &cancelled,
+    );
+    let mut broadcast = match started {
+        Ok(broadcast) => broadcast,
+        // The stop that ended the attempt is no failure: the broadcast is already off.
+        Err(BroadcastError::Source(SourceError::Cancelled)) => return queue,
+        Err(error) => {
+            let _ = job.reports.send(Report::Failed(error.to_string()));
+            return queue;
+        }
+    };
     let _ = job.reports.send(Report::Connected);
     let mut started = false;
     let mut stop_by: Option<Instant> = None;

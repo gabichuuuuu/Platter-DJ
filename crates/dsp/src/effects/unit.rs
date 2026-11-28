@@ -257,7 +257,15 @@ impl Chain {
             weight.set(if index == mode { 1.0 } else { 0.0 });
         }
         let dry_wet = self.dry_wet.advance();
-        let [group, weight, pattern] = self.weights.each_mut().map(|weight| weight.advance());
+        let weights = self.weights.each_mut().map(|weight| weight.advance());
+        // Two changes of mode closer together than a fade leave ramps that do not add up to
+        // one; shared out by their sum, they always do.
+        let total: f32 = weights.iter().sum();
+        let [group, weight, pattern] = if total > 0.0 {
+            weights.map(|weight| weight / total)
+        } else {
+            [1.0, 0.0, 0.0]
+        };
         let mut wet = [0.0; 2];
         if group > 0.0 {
             let mut signal = input;

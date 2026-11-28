@@ -95,8 +95,9 @@ until it is done and its result is written in the note or the decision it names:
   switched while the music plays (`docs/decisions/0034-maximiser.md`); a set recorded by the mix
   recorder, played back, and a recording through a change of device
   (`docs/behavior/recording.md`); the cells of a remix deck with real samples, their start on the
-  beat and the change from one to another (`docs/behavior/remix-deck.md`). Until then the README
-  says nobody has listened to them.
+  beat and the change from one to another (`docs/behavior/remix-deck.md`); the sounds of the
+  pattern player, their ducking of a track and a change of kit or pattern while it plays
+  (`docs/behavior/pattern-player.md`). Until then the README says nobody has listened to them.
 - **An audio device with four outputs.** The beat tick and the metronome in the headphones
   against a real track (`docs/behavior/beatgrid.md`, `docs/behavior/sync.md`), and external
   mixer mode feeding a hardware mixer (`docs/behavior/external-mixer.md`).

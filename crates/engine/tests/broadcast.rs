@@ -10,10 +10,11 @@ use std::net::TcpListener;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use common::{RATE, Rig, sine_file};
+use common::{RATE, Rig, rate, sine_file};
 use platter_core::DeckId;
 use platter_engine::{
-    BroadcastSettings, BroadcastState, Command, EngineError, Event, Password, Server, Snapshot,
+    BroadcastSettings, BroadcastState, Command, Engine, EngineError, Event, Password, Server,
+    Snapshot,
 };
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -169,4 +170,97 @@ fn without_a_server_or_with_an_offered_bitrate_only() {
         Err(EngineError::Value(_))
     ));
     assert_eq!(rig.engine.snapshot().broadcast.state, BroadcastState::Off);
+}
+
+/// Starts a broadcast, retrying while the worker of the last one still holds the queue.
+fn start_when_free(rig: &mut Rig) {
+    let deadline = Instant::now() + WAIT;
+    while rig.engine.dispatch(Command::BroadcastToggle).is_err() {
+        assert!(Instant::now() < deadline, "the queue did not come back");
+        rig.engine.poll();
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_stop_pressed_while_the_server_answers_wins_and_no_stream_goes_up() {
+    // A broadcast on air first, so the counters of the processor hold something.
+    let (port, server) = stand_in("HTTP/1.1 100 Continue\r\n\r\n");
+    let mut rig = playing_rig("broadcast-stop-early");
+    rig.engine.set_broadcast(settings(port)).unwrap();
+    rig.send(Command::BroadcastToggle);
+    poll_until(&mut rig, |s| s.broadcast.state == BroadcastState::OnAir);
+    rig.engine.poll();
+    rig.run(0.5);
+    rig.send(Command::BroadcastToggle);
+    rig.run(0.05);
+    server.join().unwrap();
+
+    // A server that takes its time to answer.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let slow = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket.set_read_timeout(Some(WAIT)).unwrap();
+        thread::sleep(Duration::from_millis(300));
+        let _ = socket.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
+        let mut received = Vec::new();
+        let _ = socket.read_to_end(&mut received);
+        received
+    });
+    rig.engine.set_broadcast(settings(port)).unwrap();
+    start_when_free(&mut rig);
+    // While it connects, the new broadcast has no length and no drops of the last one.
+    let connecting = rig.engine.snapshot().broadcast;
+    assert_eq!(connecting.state, BroadcastState::Connecting);
+    assert_eq!((connecting.seconds, connecting.dropped_frames), (0.0, 0));
+    rig.send(Command::BroadcastToggle);
+    assert_eq!(rig.engine.snapshot().broadcast.state, BroadcastState::Off);
+    // The attempt ends before the stream starts: no page reaches the server.
+    let received = slow.join().unwrap();
+    assert!(
+        !received.windows(4).any(|window| window == b"OggS"),
+        "{} bytes",
+        received.len()
+    );
+    let events = poll_until(&mut rig, |s| s.broadcast.state == BroadcastState::Off);
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::BroadcastFailed { .. })),
+        "{events:?}"
+    );
+    // The worker gives the queue back, and the broadcast never went on air.
+    let (port, server) = stand_in("HTTP/1.1 100 Continue\r\n\r\n");
+    rig.engine.set_broadcast(settings(port)).unwrap();
+    start_when_free(&mut rig);
+    rig.send(Command::BroadcastToggle);
+    rig.run(0.05);
+    let _ = server.join();
+}
+
+#[test]
+fn a_new_engine_is_off_air_and_keeps_where_the_broadcast_goes() {
+    let (port, server) = stand_in("HTTP/1.1 100 Continue\r\n\r\n");
+    let mut rig = playing_rig("broadcast-rebuild");
+    rig.engine.set_broadcast(settings(port)).unwrap();
+    rig.send(Command::BroadcastToggle);
+    poll_until(&mut rig, |s| s.broadcast.state == BroadcastState::OnAir);
+    rig.engine.poll();
+    rig.run(0.2);
+    // A change of audio device builds the engine again.
+    let (engine, processor) = Engine::with_controls_of(rate(), &rig.engine);
+    let old = std::mem::replace(&mut rig, Rig { engine, processor });
+    assert_eq!(rig.engine.snapshot().broadcast.state, BroadcastState::Off);
+    // The broadcast of the old engine ends with it, its last page sent.
+    drop(old);
+    let body = server.join().unwrap();
+    assert_eq!(&body[..4], b"OggS");
+    // The new engine knows the server: a start is not refused for the lack of one.
+    rig.send(Command::BroadcastToggle);
+    assert_eq!(
+        rig.engine.snapshot().broadcast.state,
+        BroadcastState::Connecting
+    );
+    poll_until(&mut rig, |s| s.broadcast.state == BroadcastState::Off);
 }

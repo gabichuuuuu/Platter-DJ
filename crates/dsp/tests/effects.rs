@@ -354,30 +354,60 @@ fn names_round_trip() {
 
 #[test]
 fn the_pattern_mode_of_a_chain_lays_its_sounds_over_the_input_whatever_the_dry_wet() {
+    let mut heard = Vec::new();
+    for dry_wet in [0.0, 0.5, 1.0] {
+        let mut chain = Chain::new(rate());
+        let mut values = UnitValues {
+            mode: UnitMode::Pattern,
+            dry_wet,
+            ..UnitValues::default()
+        };
+        values.pattern.steps = [1 << 4, 0, 0, 0];
+        // Stopped, once the change of mode has faded, the input passes untouched.
+        for frame in 0..4_800 {
+            chain.process(signal(frame), &values, tempo_at(frame));
+        }
+        for frame in 4_800..9_600 {
+            let input = signal(frame);
+            assert_eq!(chain.process(input, &values, tempo_at(frame)), input);
+        }
+        // Playing, the kick on the fifth step, the second beat, is heard.
+        values.pattern.playing = true;
+        let mut added = Vec::new();
+        for frame in 9_600..30_000 {
+            let input = signal(frame);
+            let output = chain.process(input, &values, tempo_at(frame));
+            added.push(output[0] - input[0]);
+        }
+        let beat = 24_000 - 9_600;
+        assert!(rms(&added[..beat]) < 1e-6, "{dry_wet}");
+        heard.push(added);
+    }
+    // The dry/wet changes nothing of what is heard.
+    assert!(rms(&heard[0]) > 0.01);
+    assert_eq!(heard[0], heard[1]);
+    assert_eq!(heard[0], heard[2]);
+}
+
+#[test]
+fn two_changes_of_mode_within_a_fade_keep_the_level_of_the_input() {
     let mut chain = Chain::new(rate());
-    let mut values = UnitValues {
-        mode: UnitMode::Pattern,
-        dry_wet: 0.0,
-        ..UnitValues::default()
-    };
-    values.pattern.steps = [1 << 4, 0, 0, 0];
-    // Stopped, once the change of mode has faded, the input passes untouched.
-    for frame in 0..4_800 {
-        chain.process(signal(frame), &values, tempo_at(frame));
-    }
-    for frame in 4_800..9_600 {
-        let input = signal(frame);
-        assert_eq!(chain.process(input, &values, tempo_at(frame)), input);
-    }
-    // Playing, the kick on the fifth step, the second beat, is heard at a dry/wet of zero.
-    values.pattern.playing = true;
-    let mut added = Vec::new();
-    for frame in 9_600..30_000 {
+    // Nothing is on in any mode and the pattern player is stopped: every mode passes the input.
+    let mut values = UnitValues::default();
+    for frame in 0..9_600 {
+        if frame == 0 {
+            values.mode = UnitMode::Single;
+        }
+        if frame == 240 {
+            values.mode = UnitMode::Pattern;
+        }
         let input = signal(frame);
         let output = chain.process(input, &values, tempo_at(frame));
-        added.push(output[0] - input[0]);
+        for side in 0..2 {
+            assert!(
+                (output[side] - input[side]).abs() < 1e-5,
+                "{frame}: {output:?} against {input:?}"
+            );
+        }
     }
-    let beat = 24_000 - 9_600;
-    assert!(rms(&added[..beat]) < 1e-6);
-    assert!(rms(&added[beat..]) > 0.01);
 }
