@@ -296,6 +296,19 @@ impl Processor {
             RtCommand::RemixMute { deck, slot, on } => {
                 self.channels[deck.index()].grid.set_mute(slot, on);
             }
+            RtCommand::RemixFilter {
+                deck,
+                slot,
+                position,
+            } => {
+                self.channels[deck.index()].grid.set_filter(slot, position);
+            }
+            RtCommand::RemixFxSend { deck, slot, on } => {
+                self.channels[deck.index()].grid.set_send(slot, on);
+            }
+            RtCommand::RemixCue { deck, slot, on } => {
+                self.channels[deck.index()].grid.set_cue(slot, on);
+            }
             RtCommand::RemixQuantize { deck, beats } => {
                 self.channels[deck.index()].grid.set_quantize(beats);
             }
@@ -590,13 +603,17 @@ impl Processor {
             let grid = channel.grid.next(beat, pulse.bpm, &mut self.retired);
             let remix = channel.remix.advance();
             if remix > 0.0 {
-                for ((sent, around), grid) in next.sent.iter_mut().zip(&mut next.around).zip(grid) {
-                    *sent = *sent * (1.0 - remix) + grid * remix;
-                    *around *= 1.0 - remix;
+                for side in 0..2 {
+                    next.sent[side] = next.sent[side] * (1.0 - remix) + grid.sent[side] * remix;
+                    next.around[side] =
+                        next.around[side] * (1.0 - remix) + grid.around[side] * remix;
                 }
             }
             let played = [0, 1].map(|side| next.sent[side] + next.around[side]);
-            let strip = channel.strip.process(next, stems, |stage, frame| {
+            // The slots of a remix deck that do not go through the effects take the path of
+            // the stems around them.
+            let around = stems || remix > 0.0;
+            let strip = channel.strip.process(next, around, |stage, frame| {
                 effects.process(deck, stage, frame, metered_outside)
             });
             before_faders[index] = strip.pre;
@@ -611,8 +628,11 @@ impl Processor {
             }
             if two_pairs {
                 let send = channel.pre_listen.advance();
-                pre_listened[0] += strip.pre[0] * send;
-                pre_listened[1] += strip.pre[1] * send;
+                // A cued slot joins the headphones before the strip of its channel, unless the
+                // channel is pre-listened: its strip already holds the slot.
+                let cued = remix * (1.0 - send);
+                pre_listened[0] += strip.pre[0] * send + grid.cued[0] * cued;
+                pre_listened[1] += strip.pre[1] * send + grid.cued[1] * cued;
             }
             let sent = |side: usize| {
                 // The effects of the insert point act whether the equaliser does or not.

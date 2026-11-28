@@ -140,10 +140,10 @@ Where it stands:
   followed (`docs/behavior/midi-clock.md`). Measured with synthesised signals only; the checks on
   real equipment are listed under M3.
 - **In progress.** The remix deck: four slots of sixteen cells, quantize, loop and one-shot, latch
-  and gate, reverse, punch and capture from a deck, with its grid on the screen in four pages
-  (`docs/behavior/remix-deck.md`, `docs/decisions/0042-remix-deck.md`, `RemixGrid` in
-  `docs/design/DESIGN.md`). Still to do: key lock, filter, effect send and cue per slot; saving a
-  set; capture from the loop recorder.
+  and gate, reverse, punch and capture from a deck, the filter, effect send and cue of each slot,
+  with its grid on the screen in four pages (`docs/behavior/remix-deck.md`,
+  `docs/decisions/0042-remix-deck.md`, `RemixGrid` in `docs/design/DESIGN.md`). Still to do: key
+  lock per slot; saving a set; capture from the loop recorder.
 - **Pattern player, done.** A mode of an effect unit with four kits of synthesised sounds, eight
   patterns, sixteen steps for each voice, pitch, decay and ducking by the kick, in time with the
   master clock (`docs/behavior/pattern-player.md`, `EffectUnit` in `docs/design/DESIGN.md`).

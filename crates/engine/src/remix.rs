@@ -51,6 +51,12 @@ pub struct RemixSnapshot {
     pub waiting: [Option<usize>; SLOTS],
     pub volume: [f64; SLOTS],
     pub muted: [bool; SLOTS],
+    /// The filter of each slot, -1 to 1, off at 0.
+    pub filter: [f64; SLOTS],
+    /// The slot goes through the effects of its channel; off, it goes around them.
+    pub fx_send: [bool; SLOTS],
+    /// The slot is heard in the headphones.
+    pub cue: [bool; SLOTS],
     /// A new loop of the slot starts where the one before had reached.
     pub punch: [bool; SLOTS],
     /// Beats of the boundary; none starts the cells at once.
@@ -66,6 +72,9 @@ impl Default for RemixSnapshot {
             waiting: [None; SLOTS],
             volume: [1.0; SLOTS],
             muted: [false; SLOTS],
+            filter: [0.0; SLOTS],
+            fx_send: [false; SLOTS],
+            cue: [false; SLOTS],
             punch: [false; SLOTS],
             quantize: Some(1),
         }

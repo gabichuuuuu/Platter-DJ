@@ -534,6 +534,24 @@ pub enum RtCommand {
         slot: usize,
         on: bool,
     },
+    /// The filter of a slot, -1 to 1, off at 0.
+    RemixFilter {
+        deck: DeckId,
+        slot: usize,
+        position: f32,
+    },
+    /// The slot goes through the effects of its channel.
+    RemixFxSend {
+        deck: DeckId,
+        slot: usize,
+        on: bool,
+    },
+    /// The slot is heard in the headphones.
+    RemixCue {
+        deck: DeckId,
+        slot: usize,
+        on: bool,
+    },
     /// Beats of the boundary the cells start and stop on; `None` starts them at once.
     RemixQuantize {
         deck: DeckId,

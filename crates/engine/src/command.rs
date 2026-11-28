@@ -456,6 +456,23 @@ pub enum Command {
         deck: DeckId,
         slot: usize,
     },
+    /// The filter of a slot, `-1.0..=1.0`: low-pass below the middle, high-pass above it, off at
+    /// zero.
+    RemixSlotFilterSet {
+        deck: DeckId,
+        slot: usize,
+        position: f64,
+    },
+    /// Sends the slot through the effects of its channel, or around them.
+    RemixSlotFxSendToggle {
+        deck: DeckId,
+        slot: usize,
+    },
+    /// Sends the slot to the headphones, or takes it out.
+    RemixSlotCueToggle {
+        deck: DeckId,
+        slot: usize,
+    },
     /// Beats of the boundary the cells start and stop on; `None` starts them at once.
     RemixQuantizeSet {
         deck: DeckId,
@@ -1586,6 +1603,21 @@ pub const SPECS: &[CommandSpec] = &[
     CommandSpec {
         id: "remix.slot.mute.toggle",
         label: "Mute a slot",
+        params: &[DECK, REMIX_SLOT],
+    },
+    CommandSpec {
+        id: "remix.slot.filter.set",
+        label: "Filter of a slot",
+        params: &[DECK, REMIX_SLOT, number("position", -1.0, 1.0)],
+    },
+    CommandSpec {
+        id: "remix.slot.fx_send.toggle",
+        label: "Send a slot to the effects",
+        params: &[DECK, REMIX_SLOT],
+    },
+    CommandSpec {
+        id: "remix.slot.cue.toggle",
+        label: "Hear a slot in the headphones",
         params: &[DECK, REMIX_SLOT],
     },
     CommandSpec {
@@ -2854,6 +2886,19 @@ impl Command {
                 deck: read.deck()?,
                 slot: read.index("slot", REMIX_SLOTS)?,
             },
+            "remix.slot.filter.set" => Self::RemixSlotFilterSet {
+                deck: read.deck()?,
+                slot: read.index("slot", REMIX_SLOTS)?,
+                position: read.number("position")?,
+            },
+            "remix.slot.fx_send.toggle" => Self::RemixSlotFxSendToggle {
+                deck: read.deck()?,
+                slot: read.index("slot", REMIX_SLOTS)?,
+            },
+            "remix.slot.cue.toggle" => Self::RemixSlotCueToggle {
+                deck: read.deck()?,
+                slot: read.index("slot", REMIX_SLOTS)?,
+            },
             "remix.quantize.set" => Self::RemixQuantizeSet {
                 deck: read.deck()?,
                 beats: read.quantize()?,
@@ -3056,6 +3101,9 @@ impl Command {
             Self::RemixSlotStop { .. } => "remix.slot.stop",
             Self::RemixSlotVolumeSet { .. } => "remix.slot.volume.set",
             Self::RemixSlotMuteToggle { .. } => "remix.slot.mute.toggle",
+            Self::RemixSlotFilterSet { .. } => "remix.slot.filter.set",
+            Self::RemixSlotFxSendToggle { .. } => "remix.slot.fx_send.toggle",
+            Self::RemixSlotCueToggle { .. } => "remix.slot.cue.toggle",
             Self::RemixQuantizeSet { .. } => "remix.quantize.set",
             Self::InputRoutingSet { .. } => "input.routing.set",
             Self::FxUnitModeSet { .. } => "fx.unit.mode.set",

@@ -15,6 +15,7 @@ use platter_engine::{CellId, CellInfo, CellMode, Command, REMIX_QUANTIZE_BEATS, 
 use crate::command::AppCommand;
 use crate::cx::{ControlKind, Cx, id};
 use crate::format;
+use crate::icons::Glyph;
 use crate::model::View;
 use crate::paint;
 use crate::panels::waveform::{deck_bands, deck_color};
@@ -34,7 +35,8 @@ const PAGE_KEY: f32 = 24.0;
 const KEY_HEIGHT: f32 = 18.0;
 /// The keys of a slot over its volume bar.
 const BAR_HEIGHT: f32 = 10.0;
-const STRIP_HEIGHT: f32 = KEY_HEIGHT + 2.0 + BAR_HEIGHT;
+/// Two rows of keys, the second ending in the filter bar, and the volume bar under them.
+const STRIP_HEIGHT: f32 = 2.0 * KEY_HEIGHT + 2.0 * 2.0 + BAR_HEIGHT;
 const STRIP_KEY: f32 = 20.0;
 const MAX_CELL_HEIGHT: f32 = 44.0;
 const BADGE: f32 = 22.0;
@@ -631,7 +633,8 @@ fn cell_menu(
     }
 }
 
-/// Mute, punch and Stop, with the volume bar of the slot under them.
+/// Mute, punch and Stop; the effect send, the cue and the filter bar; the volume bar of the
+/// slot under them.
 fn strip(cx: &mut Cx<'_>, rect: Rect, deck: DeckId, remix: &RemixSnapshot, slot: usize) {
     let theme = cx.theme;
     let texts = cx.texts;
@@ -688,6 +691,45 @@ fn strip(cx: &mut Cx<'_>, rect: Rect, deck: DeckId, remix: &RemixSnapshot, slot:
         Press::Click(Command::RemixSlotStop { deck, slot }.into()),
     );
 
+    // The second row: the effect send and the cue, then the filter bar to the end.
+    let second = rect.top() + KEY_HEIGHT + 2.0;
+    let fx_name = texts.format("remix.fx_name", &values);
+    let mut spec =
+        KeySpec::text(texts.get("remix.fx")).lit(remix.fx_send[slot].then_some(color.text_primary));
+    spec.name = &fx_name;
+    spec.text = Some(tokens.text.label);
+    key::key(
+        cx,
+        Rect::from_min_size(
+            egui::pos2(rect.left(), second),
+            egui::vec2(STRIP_KEY, KEY_HEIGHT),
+        ),
+        id(("remix-fx", deck.index(), slot)),
+        spec,
+        Press::Click(Command::RemixSlotFxSendToggle { deck, slot }.into()),
+    );
+    let cue_name = texts.format("remix.cue_name", &values);
+    let spec = KeySpec::icon(Glyph::Headphones, 12.0, &cue_name)
+        .lit(remix.cue[slot].then_some(color.text_primary));
+    key::key(
+        cx,
+        Rect::from_min_size(
+            egui::pos2(rect.left() + STRIP_KEY + gap, second),
+            egui::vec2(STRIP_KEY, KEY_HEIGHT),
+        ),
+        id(("remix-cue", deck.index(), slot)),
+        spec,
+        Press::Click(Command::RemixSlotCueToggle { deck, slot }.into()),
+    );
+    let filter_area = Rect::from_min_max(
+        egui::pos2(
+            rect.left() + 2.0 * (STRIP_KEY + gap) + gap,
+            second + (KEY_HEIGHT - BAR_HEIGHT) / 2.0,
+        ),
+        egui::pos2(rect.right(), second + (KEY_HEIGHT + BAR_HEIGHT) / 2.0),
+    );
+    filter_bar(cx, filter_area, deck, remix, slot);
+
     let bar_area = Rect::from_min_max(
         egui::pos2(rect.left(), rect.bottom() - BAR_HEIGHT),
         rect.max,
@@ -726,6 +768,63 @@ fn strip(cx: &mut Cx<'_>, rect: Rect, deck: DeckId, remix: &RemixSnapshot, slot:
         color.text_primary
     };
     painter.rect_filled(fill, CornerRadius::ZERO, ink);
+    if response.has_focus() {
+        paint::focus_ring(painter, theme, bar.expand(3.0), tokens.radius.sm);
+    }
+}
+
+/// The filter of a slot as a bar: the middle is off, the fill runs from the middle to the left
+/// for the low-pass and to the right for the high-pass.
+fn filter_bar(cx: &mut Cx<'_>, area: Rect, deck: DeckId, remix: &RemixSnapshot, slot: usize) {
+    let theme = cx.theme;
+    let texts = cx.texts;
+    let tokens = &theme.tokens;
+    let color = &tokens.color;
+    let number = (slot + 1).to_string();
+    let name = texts.format("remix.filter_name", &[("slot", number.as_str())]);
+    let filter = remix.filter[slot].clamp(-1.0, 1.0);
+    let response = value::level_bar(
+        cx,
+        area,
+        id(("remix-filter", deck.index(), slot)),
+        ValueSpec {
+            name: &name,
+            position: (filter + 1.0) / 2.0,
+            default: 0.5,
+            steps: Steps::PERCENT,
+            enabled: true,
+        },
+        move |position| {
+            Command::RemixSlotFilterSet {
+                deck,
+                slot,
+                position: position * 2.0 - 1.0,
+            }
+            .into()
+        },
+    );
+    let bar = Rect::from_center_size(area.center(), egui::vec2(area.width(), 4.0));
+    let painter = cx.painter();
+    painter.rect(
+        bar,
+        CornerRadius::ZERO,
+        color.bg_app,
+        paint::hairline(theme, color.line_key),
+        StrokeKind::Inside,
+    );
+    let middle = bar.center().x;
+    let reach = (bar.width() / 2.0 - 1.0) * filter as f32;
+    let fill = Rect::from_min_max(
+        egui::pos2(middle.min(middle + reach), bar.top() + 1.0),
+        egui::pos2(middle.max(middle + reach), bar.bottom() - 1.0),
+    );
+    painter.rect_filled(fill, CornerRadius::ZERO, color.text_primary);
+    // The middle, where the filter is off.
+    painter.rect_filled(
+        Rect::from_center_size(egui::pos2(middle, bar.center().y), egui::vec2(1.0, 6.0)),
+        CornerRadius::ZERO,
+        color.line_control,
+    );
     if response.has_focus() {
         paint::focus_ring(painter, theme, bar.expand(3.0), tokens.radius.sm);
     }

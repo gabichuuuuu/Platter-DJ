@@ -1629,6 +1629,9 @@ impl Engine {
             | Command::RemixSlotStop { .. }
             | Command::RemixSlotVolumeSet { .. }
             | Command::RemixSlotMuteToggle { .. }
+            | Command::RemixSlotFilterSet { .. }
+            | Command::RemixSlotFxSendToggle { .. }
+            | Command::RemixSlotCueToggle { .. }
             | Command::RemixQuantizeSet { .. }) => self.dispatch_remix(remix)?,
             // Every other command is handled before this point.
             _ => {}
@@ -1850,6 +1853,29 @@ impl Engine {
                 let on = !self.decks[deck.index()].remix.shown.muted[slot];
                 self.send(RtCommand::RemixMute { deck, slot, on })?;
                 self.decks[deck.index()].remix.shown.muted[slot] = on;
+            }
+            Command::RemixSlotFilterSet {
+                deck,
+                slot,
+                position,
+            } => {
+                let position = ValueError::check("position", position, -1.0, 1.0)?;
+                self.send(RtCommand::RemixFilter {
+                    deck,
+                    slot,
+                    position: position as f32,
+                })?;
+                self.decks[deck.index()].remix.shown.filter[slot] = position;
+            }
+            Command::RemixSlotFxSendToggle { deck, slot } => {
+                let on = !self.decks[deck.index()].remix.shown.fx_send[slot];
+                self.send(RtCommand::RemixFxSend { deck, slot, on })?;
+                self.decks[deck.index()].remix.shown.fx_send[slot] = on;
+            }
+            Command::RemixSlotCueToggle { deck, slot } => {
+                let on = !self.decks[deck.index()].remix.shown.cue[slot];
+                self.send(RtCommand::RemixCue { deck, slot, on })?;
+                self.decks[deck.index()].remix.shown.cue[slot] = on;
             }
             Command::RemixQuantizeSet { deck, beats } => {
                 self.send(RtCommand::RemixQuantize { deck, beats })?;
