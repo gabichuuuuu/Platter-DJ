@@ -20,6 +20,21 @@ pub fn kept(effects: &EffectControls) -> EffectControls {
     kept
 }
 
+/// Whether the command `id` changes what this file keeps, and when it is written: `None` for
+/// a command whose values are not kept, those of the pattern player among them
+/// (`docs/behavior/pattern-player.md`); `Some(false)` for a knob, written at exit rather than at
+/// every step of a drag; `Some(true)` at once.
+pub fn saved_at_once(id: &str) -> Option<bool> {
+    let kept = (id.starts_with("fx.") && !id.starts_with("fx.pattern."))
+        || id.starts_with("mixer.fx_assign")
+        || id.starts_with("mixer.effect");
+    let knob = matches!(
+        id,
+        "fx.unit.dry_wet.set" | "fx.slot.amount.set" | "fx.single.knob.set" | "mixer.effect.set"
+    );
+    kept.then_some(!knob)
+}
+
 fn effect_name(effect: Option<EffectKind>) -> toml::Value {
     toml::Value::String(effect.map_or("none", EffectKind::name).to_owned())
 }
@@ -213,6 +228,24 @@ pub fn read(table: Option<&toml::Table>) -> EffectControls {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_pattern_player_writes_nothing_and_a_knob_waits_for_the_exit() {
+        for id in [
+            "fx.pattern.volume.set",
+            "fx.pattern.pitch.set",
+            "fx.pattern.decay.set",
+            "fx.pattern.duck.set",
+            "fx.pattern.step.toggle",
+            "deck.play_pause",
+        ] {
+            assert_eq!(super::saved_at_once(id), None, "{id}");
+        }
+        assert_eq!(super::saved_at_once("fx.unit.dry_wet.set"), Some(false));
+        assert_eq!(super::saved_at_once("mixer.effect.set"), Some(false));
+        assert_eq!(super::saved_at_once("fx.unit.mode.set"), Some(true));
+        assert_eq!(super::saved_at_once("mixer.fx_assign.toggle"), Some(true));
+    }
+
     use platter_core::DeckId;
     use platter_engine::{Controls, EffectControls, EffectKind, FxRouting, FxUnit, UnitMode};
 
