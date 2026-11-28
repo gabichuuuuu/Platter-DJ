@@ -126,7 +126,8 @@ or a unit is unassigned.
   a click or the right button opens; it keeps the values of the effect of single mode, so the
   title opens it only in single mode with an effect. Snapshots, modes, effects, values, routings, assignments and
   the effect of each mixer effect knob are kept in the settings file, under `[effects]`;
-  the on keys and the mixer effect knobs are not, so Platter starts with every effect off.
+  the on keys and the mixer effect knobs are not, so Platter starts with every effect off, nor
+  are the settings of the pattern player (`docs/behavior/pattern-player.md`).
 
 ### Assignment and routing
 
@@ -201,7 +202,6 @@ follow the tempo and the beat of the master clock (`docs/behavior/sync.md`).
   it carries what the external mixer sent, through the effects.
 - **Units 3 and 4** share the panels of units 1 and 2 through a switch in the panel header,
   as the manual shares them.
-- **No pattern mode**: it is the pattern sequencer of M5.
 - **The effects are Platter's own**, with the purpose of those in the manual and their own
   controls and ranges: the time values of the delay are in beats and include two beats, the
   reverb's second key and the bitcrusher's second key are unused, and the gater's rate stops
