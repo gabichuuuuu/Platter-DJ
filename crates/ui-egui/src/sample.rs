@@ -796,6 +796,7 @@ fn remix_grid() -> RemixSnapshot {
             seconds: 7.7,
             gate: false,
             reverse: false,
+            pitch: 0.0,
         })
     };
     let mut remix = RemixSnapshot::default();

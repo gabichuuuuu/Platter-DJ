@@ -1222,6 +1222,66 @@ fn with_key_lock_a_slot_keeps_the_pitch_of_a_loop_played_faster() {
     );
 }
 
+#[test]
+fn the_pitch_of_a_cell_is_heard_only_with_the_key_lock_of_its_slot() {
+    let mut rig = remix_rig();
+    rig.engine.set_key_lock_pumped();
+    load(
+        &mut rig,
+        cell(0, 0),
+        sample_file("pitch", &sine(440.0, 1.0)),
+    );
+    rig.send(Command::RemixCellBpmSet {
+        deck: A,
+        at: cell(0, 0),
+        bpm: Bpm::new(100.0).unwrap(),
+    });
+    // Seven semitones up, asked as 6.6: the pitch moves in whole semitones.
+    rig.send(Command::RemixCellPitchSet {
+        deck: A,
+        at: cell(0, 0),
+        semitones: 6.6,
+    });
+    let info = rig.engine.snapshot().decks[0].remix.cells[0][0]
+        .clone()
+        .unwrap();
+    assert_eq!(info.pitch, 7.0);
+    trigger(&mut rig, cell(0, 0));
+    rig.run(0.6);
+    // Without key lock the pitch follows the speed alone: 1.2 times 440 Hz.
+    let plain = rig.run(0.5);
+    assert!(
+        amplitude(&plain, 528.0) > 0.4,
+        "{}",
+        amplitude(&plain, 528.0)
+    );
+
+    rig.send(Command::RemixSlotKeyLockToggle { deck: A, slot: 0 });
+    trigger(&mut rig, cell(0, 0));
+    rig.run(0.8);
+    let fifth = 440.0 * 2f64.powf(7.0 / 12.0);
+    let shifted = rig.run(1.0);
+    assert!(
+        amplitude(&shifted, fifth) > 0.4,
+        "{}",
+        amplitude(&shifted, fifth)
+    );
+    assert!(
+        amplitude(&shifted, 528.0) < 0.05,
+        "{}",
+        amplitude(&shifted, 528.0)
+    );
+    assert!(
+        rig.engine
+            .dispatch(Command::RemixCellPitchSet {
+                deck: A,
+                at: cell(0, 0),
+                semitones: 13.0,
+            })
+            .is_err()
+    );
+}
+
 /// A loop at `hz` playing in slot 1 of a remix deck.
 fn slot_rig(name: &str, hz: f64) -> Rig {
     let mut rig = remix_rig();

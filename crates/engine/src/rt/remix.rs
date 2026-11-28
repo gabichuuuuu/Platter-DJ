@@ -80,6 +80,9 @@ pub struct CellSettings {
     pub gate: bool,
     /// The cell plays its sample backwards.
     pub reverse: bool,
+    /// The pitch key lock plays the cell at, as a ratio of its own; without key lock the pitch
+    /// follows the speed.
+    pub pitch: f64,
 }
 
 impl Default for CellSettings {
@@ -90,6 +93,7 @@ impl Default for CellSettings {
             gain: 1.0,
             gate: false,
             reverse: false,
+            pitch: 1.0,
         }
     }
 }
@@ -711,6 +715,7 @@ fn locked(
     sum: &mut Frame,
 ) -> bool {
     let tempo = voice.tempo;
+    lock.set_pitch(settings.pitch);
     let mut out = plain;
     let mut played = voice.played + tempo;
     if let Some(locked) = lock.play(&[], voice.played, tempo, tempo) {

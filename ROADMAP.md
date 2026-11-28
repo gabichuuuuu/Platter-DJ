@@ -145,8 +145,8 @@ Where it stands:
   and cue of each slot, with its grid on the screen in four pages and a Remix Decks page of the
   preferences, and sets saved in the library and loaded from it (`docs/behavior/remix-deck.md`,
   `docs/decisions/0042-remix-deck.md`, `docs/decisions/0049-remix-sets.md`, `RemixGrid` in
-  `docs/design/DESIGN.md`), and key lock per slot (`docs/decisions/0050-remix-slot-key-lock.md`).
-  Still to do: pitch per cell; export of a set.
+  `docs/design/DESIGN.md`), and key lock per slot with the pitch of a cell under it
+  (`docs/decisions/0050-remix-slot-key-lock.md`). Still to do: export of a set.
 - **Pattern player, done.** A mode of an effect unit with four kits of synthesised sounds, eight
   patterns, sixteen steps for each voice, pitch, decay and ducking by the kick, in time with the
   master clock (`docs/behavior/pattern-player.md`, `EffectUnit` in `docs/design/DESIGN.md`).

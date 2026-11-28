@@ -111,6 +111,7 @@ mod tests {
             seconds: 1.0,
             gate: true,
             reverse: false,
+            pitch: 0.0,
         }
     }
 

@@ -10,7 +10,9 @@ use egui::{
     Align2, Color32, CornerRadius, Id, Key, Pos2, Rect, Role, Sense, StrokeKind, WidgetInfo,
 };
 use platter_core::DeckId;
-use platter_engine::{CellId, CellInfo, CellMode, Command, REMIX_QUANTIZE_BEATS, RemixSnapshot};
+use platter_engine::{
+    CellId, CellInfo, CellMode, Command, MAX_CELL_PITCH, REMIX_QUANTIZE_BEATS, RemixSnapshot,
+};
 
 use crate::command::{Action, AppCommand};
 use crate::cx::{ControlKind, Cx, id};
@@ -737,6 +739,17 @@ fn cell_menu(
             (from, texts.format("remix.capture", &[("deck", &letter)]))
         })
         .collect();
+    // A semitone up and down, within the range; heard with the key lock of the slot on.
+    let pitches: Vec<(f64, String)> = info
+        .map(|info| {
+            [(1.0, "remix.pitch_up"), (-1.0, "remix.pitch_down")]
+                .into_iter()
+                .map(|(step, key)| (info.pitch + step, key))
+                .filter(|(to, _)| to.abs() <= MAX_CELL_PITCH)
+                .map(|(to, key)| (to, texts.format(key, &[("pitch", &format!("{to:+}"))])))
+                .collect()
+        })
+        .unwrap_or_default();
     let mut items: Vec<Item<'_>> = Vec::new();
     if let Some(info) = info {
         let (mode, mode_label) = match info.mode {
@@ -770,6 +783,19 @@ fn cell_menu(
             }),
             action: Some(Command::RemixCellReverseToggle { deck, at }.into()),
         });
+        for (semitones, label) in &pitches {
+            items.push(Item {
+                label,
+                action: Some(
+                    Command::RemixCellPitchSet {
+                        deck,
+                        at,
+                        semitones: *semitones,
+                    }
+                    .into(),
+                ),
+            });
+        }
     }
     items.extend(captures.iter().map(|(from, label)| {
         Item {

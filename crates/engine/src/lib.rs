@@ -32,9 +32,9 @@ pub use broadcast::{
 };
 pub use command::{
     BpmScale, CROSSFADER_STEP, ClockMode, Command, CommandError, CrossfaderDirection, CueStep,
-    Direction, LOOP_SOURCES, MAX_CEILING_DB, MAX_CELL_GAIN_DB, MAX_DRIVE_DB, MAX_FADE_BEATS,
-    MAX_RELEASE_MS, MIN_CEILING_DB, MIN_FADE_BEATS, MIN_RELEASE_MS, MixerMode, MoveMode, MoveSize,
-    SizeStep, SyncMode,
+    Direction, LOOP_SOURCES, MAX_CEILING_DB, MAX_CELL_GAIN_DB, MAX_CELL_PITCH, MAX_DRIVE_DB,
+    MAX_FADE_BEATS, MAX_RELEASE_MS, MIN_CEILING_DB, MIN_FADE_BEATS, MIN_RELEASE_MS, MixerMode,
+    MoveMode, MoveSize, SizeStep, SyncMode,
 };
 pub use control::{
     ClockSnapshot, DeckControls, DeckSnapshot, Engine, EngineError, Event, FADER_UNITY,

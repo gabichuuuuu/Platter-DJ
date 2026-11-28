@@ -180,8 +180,9 @@ Everything known to be missing, unfinished or not yet listened to.
   has a filter, a send to the effects and a cue to the headphones, and a cell takes a loop from
   another deck or from the loop recorder. The header saves the grid as a set in the library and
   loads a set kept there, with captures written as files into the folder `Samples` beside the
-  library. A slot can keep the pitch of its cells with key lock, on the key lock threads; there
-  is no pitch per cell, no export of a set, and nobody has listened to the cells with real samples
+  library. A slot can keep the pitch of its cells with key lock, on the key lock threads, and a
+  cell can be shifted by semitones under it; there is no export of a set, and nobody has listened
+  to the cells with real samples
   (`docs/behavior/remix-deck.md`).
 - Key lock softens the attack of kicks, the first milliseconds after a jump play with the
   pitch following the speed, a track below 32 kHz plays without it, and nobody has listened to
