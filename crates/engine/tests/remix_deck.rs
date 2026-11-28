@@ -1015,8 +1015,11 @@ fn a_cell_of_a_set_is_not_analysed() {
 fn a_whole_set_loads_at_once_into_a_deck_that_held_samples() {
     let mut rig = remix_rig();
     let path = sample_file("whole-set", &sine(440.0, 0.25));
+    // A full grid: every restore empties a cell before it loads, 128 swaps with no audio between.
     for slot in 0..4 {
-        load(&mut rig, cell(slot, 0), path.clone());
+        for index in 0..16 {
+            load(&mut rig, cell(slot, index), path.clone());
+        }
     }
     // Every cell of the grid, sent in one go as the application does, with no audio between.
     for slot in 0..4 {
