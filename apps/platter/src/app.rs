@@ -1439,6 +1439,16 @@ impl PlatterApp {
                 Command::GlobalFadeMarkersToggle,
             ),
             (
+                self.engine.snapshot().remix_one_shot_unquantized,
+                settings.remix_one_shot_unquantized,
+                Command::RemixOneShotQuantizeToggle,
+            ),
+            (
+                self.engine.snapshot().remix_autogain,
+                settings.remix_autogain,
+                Command::RemixAutogainToggle,
+            ),
+            (
                 mixer.maximiser.on,
                 settings.maximiser.on,
                 Command::MasterLimiterToggle,
@@ -1458,7 +1468,7 @@ impl PlatterApp {
         }
     }
 
-    /// Keeps the settings of the Decks and Mixer pages as the engine has them, whatever
+    /// Keeps the settings of the Decks, Remix Decks and Mixer pages as the engine has them, whatever
     /// changed them: the page, a shortcut or a controller.
     fn keep_mixer_settings(&mut self) {
         let snapshot = self.engine.snapshot();
@@ -1476,6 +1486,8 @@ impl PlatterApp {
             maximiser: mixer.maximiser,
             load_marker: snapshot.load_marker,
             fade_markers: snapshot.fade_markers,
+            remix_one_shot_unquantized: snapshot.remix_one_shot_unquantized,
+            remix_autogain: snapshot.remix_autogain,
             ..self.settings.clone()
         };
         if kept != self.settings {
@@ -1567,6 +1579,8 @@ impl PlatterApp {
                 | Command::GlobalSyncModeSet { .. }
                 | Command::GlobalLoadMarkerToggle
                 | Command::GlobalFadeMarkersToggle
+                | Command::RemixOneShotQuantizeToggle
+                | Command::RemixAutogainToggle
                 | Command::MasterLimiterToggle
                 | Command::MasterMaximiserDriveSet { .. }
                 | Command::MasterMaximiserCeilingSet { .. }

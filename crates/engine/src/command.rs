@@ -420,6 +420,11 @@ pub enum Command {
         deck: DeckId,
         at: CellId,
     },
+    /// Whether a one-shot of every remix deck starts at once rather than on the quantize.
+    RemixOneShotQuantizeToggle,
+    /// Whether a sample loaded into a cell gets the gain that brings it to the loudness of
+    /// autogain.
+    RemixAutogainToggle,
     /// A new loop of the slot starts where the one before had reached in its beats.
     RemixSlotPunchToggle {
         deck: DeckId,
@@ -1556,6 +1561,16 @@ pub const SPECS: &[CommandSpec] = &[
         id: "remix.cell.capture.recorder",
         label: "Capture the loop recorder into a cell",
         params: &[DECK, REMIX_SLOT, REMIX_CELL],
+    },
+    CommandSpec {
+        id: "remix.one_shot_quantize.toggle",
+        label: "One-shots ignore the quantize",
+        params: &[],
+    },
+    CommandSpec {
+        id: "remix.autogain.toggle",
+        label: "Autogain of samples on loading",
+        params: &[],
     },
     CommandSpec {
         id: "remix.slot.punch.toggle",
@@ -2864,6 +2879,8 @@ impl Command {
                 deck: read.deck()?,
                 at: read.cell()?,
             },
+            "remix.one_shot_quantize.toggle" => Self::RemixOneShotQuantizeToggle,
+            "remix.autogain.toggle" => Self::RemixAutogainToggle,
             "remix.slot.punch.toggle" => Self::RemixSlotPunchToggle {
                 deck: read.deck()?,
                 slot: read.index("slot", REMIX_SLOTS)?,
@@ -3109,6 +3126,8 @@ impl Command {
             Self::RemixCellReverseToggle { .. } => "remix.cell.reverse.toggle",
             Self::RemixCellCapture { .. } => "remix.cell.capture",
             Self::RemixCellCaptureRecorder { .. } => "remix.cell.capture.recorder",
+            Self::RemixOneShotQuantizeToggle => "remix.one_shot_quantize.toggle",
+            Self::RemixAutogainToggle => "remix.autogain.toggle",
             Self::RemixSlotPunchToggle { .. } => "remix.slot.punch.toggle",
             Self::RemixCellBpmSet { .. } => "remix.cell.bpm.set",
             Self::RemixCellBpmClear { .. } => "remix.cell.bpm.clear",

@@ -142,7 +142,8 @@ Where it stands:
   real equipment are listed under M3.
 - **In progress.** The remix deck: four slots of sixteen cells, quantize, loop and one-shot, latch
   and gate, reverse, punch and capture from a deck or the loop recorder, the filter, effect send
-  and cue of each slot, with its grid on the screen in four pages (`docs/behavior/remix-deck.md`,
+  and cue of each slot, with its grid on the screen in four pages and a Remix Decks page of the
+  preferences (`docs/behavior/remix-deck.md`,
   `docs/decisions/0042-remix-deck.md`, `RemixGrid` in `docs/design/DESIGN.md`). Still to do: key
   lock per slot; saving a set.
 - **Pattern player, done.** A mode of an effect unit with four kits of synthesised sounds, eight

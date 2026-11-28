@@ -247,11 +247,17 @@ impl RemixPlayer {
         }
     }
 
-    /// Starts a cell on the next boundary after `beat`. Another cell its slot plays stops at
-    /// once, with its fade; the same cell plays on until it starts again. An empty cell does
-    /// nothing.
-    pub(super) fn trigger(&mut self, at: CellId, beat: f64, retired: &mut Producer<Retired>) {
-        let boundary = self.boundary(beat);
+    /// Starts a cell on the next boundary after `beat`, or at once when not `quantized`.
+    /// Another cell its slot plays stops at once, with its fade; the same cell plays on until
+    /// it starts again. An empty cell does nothing.
+    pub(super) fn trigger(
+        &mut self,
+        at: CellId,
+        beat: f64,
+        quantized: bool,
+        retired: &mut Producer<Retired>,
+    ) {
+        let boundary = if quantized { self.boundary(beat) } else { None };
         let Some(slot) = self.slots.get_mut(at.slot) else {
             return;
         };

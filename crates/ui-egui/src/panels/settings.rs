@@ -166,6 +166,7 @@ pub fn settings(
             SettingsPage::Sync => "settings.sync",
             SettingsPage::General => "settings.general",
             SettingsPage::Decks => "settings.decks",
+            SettingsPage::RemixDecks => "settings.remix_decks",
             SettingsPage::Mixer => "settings.mixer",
             SettingsPage::Recording => "settings.recording",
             SettingsPage::Broadcasting => "settings.broadcasting",
@@ -224,6 +225,7 @@ pub fn settings(
             (DECKS_PAGE_HEIGHT, &mut memory.decks_scroll),
             |cx, page| decks_page(cx, page, view),
         ),
+        SettingsPage::RemixDecks => remix_page(cx, page_rect, view),
         SettingsPage::Mixer => scrolled(
             cx,
             page_rect,
@@ -2682,6 +2684,33 @@ fn library_page(cx: &mut Cx<'_>, page: Rect, view: &View<'_>) {
 }
 
 /// A setting that is on or off: a key that toggles it, lit while it is on.
+/// The Remix Decks page: `docs/behavior/remix-deck.md`, *Preferences*.
+fn remix_page(cx: &mut Cx<'_>, page: Rect, view: &View<'_>) {
+    let top = section(cx, page, 20.0, "settings.remix_samples_section");
+    switch(
+        cx,
+        page,
+        top,
+        Switch {
+            name: "settings.remix_one_shots",
+            help: "settings.remix_one_shots_help",
+            on: view.engine.remix_one_shot_unquantized,
+            action: Command::RemixOneShotQuantizeToggle.into(),
+        },
+    );
+    switch(
+        cx,
+        page,
+        top + 50.0,
+        Switch {
+            name: "settings.remix_autogain",
+            help: "settings.remix_autogain_help",
+            on: view.engine.remix_autogain,
+            action: Command::RemixAutogainToggle.into(),
+        },
+    );
+}
+
 struct Switch {
     name: &'static str,
     help: &'static str,

@@ -276,10 +276,14 @@ impl Processor {
             RtCommand::RemixSettings { deck, at, settings } => {
                 self.channels[deck.index()].grid.set_settings(at, settings);
             }
-            RtCommand::RemixTrigger { deck, at } => {
+            RtCommand::RemixTrigger {
+                deck,
+                at,
+                quantized,
+            } => {
                 let beat = self.beat;
                 let grid = &mut self.channels[deck.index()].grid;
-                grid.trigger(at, beat, &mut self.retired);
+                grid.trigger(at, beat, quantized, &mut self.retired);
             }
             RtCommand::RemixRelease { deck, at } => {
                 let grid = &mut self.channels[deck.index()].grid;
