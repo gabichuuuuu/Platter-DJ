@@ -97,6 +97,8 @@ pub struct Processor {
     pair_limiters: [Limiter; 2],
     effects: Effects,
     recorder: Tap,
+    /// The master on its way to the broadcast: `docs/behavior/broadcasting.md`.
+    broadcast: Tap,
     /// Boxed with its two buffers, so the processor stays small.
     loop_recorder: Box<LoopRecorder>,
     input: Box<InputReader>,
@@ -159,6 +161,7 @@ impl Processor {
             pair_limiters: [Limiter::new(rate), Limiter::new(rate)],
             effects: Effects::new(rate),
             recorder: Tap::new(queues.recorded),
+            broadcast: Tap::new(queues.broadcast),
             loop_recorder: Box::new(LoopRecorder::new(rate)),
             input: Box::new(InputReader::new(rate, queues.input)),
             routes: [None; InputTarget::ALL.len()],
@@ -352,6 +355,7 @@ impl Processor {
                 }
             }
             RtCommand::Record { on, recording } => self.recorder.set(on, recording),
+            RtCommand::Broadcast { on, number } => self.broadcast.set(on, number),
             RtCommand::RecorderSource { external } => self.recorder_external = external,
             RtCommand::LoopRecord => {
                 let bpm = self.clock.pulse().bpm;
@@ -662,6 +666,8 @@ impl Processor {
         } else {
             master
         });
+        // The broadcast always takes the internal mix: `docs/behavior/broadcasting.md`.
+        self.broadcast.feed(master);
         // The preview plays on, heard or not, so its position moves as it would.
         let preview = self.preview.next();
         // The pre-listened decks and the ticks wait as long as the master does, so a deck
@@ -815,6 +821,8 @@ impl Processor {
         self.shared.maximiser_gain.set(self.maximiser.gain());
         self.shared.recorded_frames.set(self.recorder.frames());
         self.shared.recorder_dropped.set(self.recorder.dropped());
+        self.shared.broadcast_frames.set(self.broadcast.frames());
+        self.shared.broadcast_dropped.set(self.broadcast.dropped());
         let looper = &self.loop_recorder;
         self.shared.loop_phase.set(u64::from(looper.phase().code()));
         self.shared.loop_progress.set(looper.progress());

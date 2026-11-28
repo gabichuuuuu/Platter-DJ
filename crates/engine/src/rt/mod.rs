@@ -67,6 +67,10 @@ pub const COMMAND_CAPACITY: usize = 256;
 /// long before a frame is dropped: `docs/behavior/recording.md`.
 pub const RECORDER_QUEUE_SECONDS: usize = 4;
 
+/// Seconds of the master the queue of the broadcast holds, so the connection may stall that
+/// long before a frame is dropped: `docs/behavior/broadcasting.md`.
+pub const BROADCAST_QUEUE_SECONDS: usize = 4;
+
 /// Messages of the MIDI clock the queue to its sender holds: more than six seconds at the
 /// fastest tempo of the clock.
 const CLOCK_QUEUE: usize = 1_024;
@@ -457,6 +461,12 @@ pub enum RtCommand {
         on: bool,
         recording: u32,
     },
+    /// Starts or stops sending the master to the broadcast with this number:
+    /// `docs/behavior/broadcasting.md`.
+    Broadcast {
+        on: bool,
+        number: u32,
+    },
     /// Rec of the loop recorder: `docs/behavior/recording.md`, *Loop recorder*.
     LoopRecord,
     LoopPlay,
@@ -766,6 +776,9 @@ pub struct ControlEnds {
     /// The reading end of the queue of the MIDI clock, until the application takes it for
     /// its sender.
     pub clock: Option<Consumer<ClockEvent>>,
+    /// The reading end of the queue of the broadcast, which goes to the worker of each
+    /// broadcast in turn.
+    pub broadcast: Option<Consumer<Recorded>>,
 }
 
 /// The ends of the queues the processor keeps.
@@ -774,6 +787,7 @@ struct Queues {
     retired: Producer<Retired>,
     reports: Producer<DeckReport>,
     recorded: Producer<Recorded>,
+    broadcast: Producer<Recorded>,
     input: Consumer<InputFrame>,
     clock: Producer<ClockEvent>,
 }
@@ -788,6 +802,8 @@ pub fn channel(rate: SampleRate) -> (ControlEnds, Consumer<Recorded>, Processor)
     let (outgoing_reports, reports) = RingBuffer::new(REPORT_CAPACITY);
     let (outgoing_recorded, recorded) =
         RingBuffer::new(rate.hz() as usize * RECORDER_QUEUE_SECONDS);
+    let (outgoing_broadcast, broadcast) =
+        RingBuffer::new(rate.hz() as usize * BROADCAST_QUEUE_SECONDS);
     let (input_feed, input) =
         RingBuffer::new((f64::from(rate.hz()) * input::INPUT_QUEUE_SECONDS) as usize);
     let (clock_out, clock) = RingBuffer::new(CLOCK_QUEUE);
@@ -799,6 +815,7 @@ pub fn channel(rate: SampleRate) -> (ControlEnds, Consumer<Recorded>, Processor)
             retired: outgoing,
             reports: outgoing_reports,
             recorded: outgoing_recorded,
+            broadcast: outgoing_broadcast,
             input,
             clock: clock_out,
         },
@@ -812,6 +829,7 @@ pub fn channel(rate: SampleRate) -> (ControlEnds, Consumer<Recorded>, Processor)
             shared,
             input: Some(InputFeed::new(input_feed)),
             clock: Some(clock),
+            broadcast: Some(broadcast),
         },
         recorded,
         processor,
