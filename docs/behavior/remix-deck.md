@@ -68,7 +68,8 @@ beats of the master clock, a boundary of four beats falls on every fourth beat.
   waits can be replaced by another one before it starts. Triggering the cell that plays starts it
   again from its beginning on the boundary.
 - **Loop and one-shot.** A loop goes back to its beginning when it ends; a one-shot stops at its end.
-  A cell starts as a loop.
+  A cell starts as a loop. A loop made a one-shot while it plays ends at the end of the pass it
+  is in.
 - **Stop.** `remix.slot.stop` stops the cell of a slot on the next boundary, with the fade.
 - **Slot.** A volume from 0 to 1 and a mute, both smoothed. Commands for a cell that holds no
   sample (its mode, tempo or gain) leave it as it is.
@@ -91,7 +92,8 @@ beats of the master clock, a boundary of four beats falls on every fourth beat.
   mode it plays only while the key is held: `remix.cell.release` stops it at once, with the fade,
   or forgets it while it waits for its boundary. Releasing a latched cell does nothing.
 - **Reverse.** A reversed cell plays its sample backwards, from its end: a one-shot stops at its
-  beginning, a loop goes back to its end. The change takes effect from the next frame.
+  beginning, a loop goes back to its end. The change takes effect from the next frame: a cell
+  turned around while it plays goes back from where it is.
 - **Punch.** In a punched slot a new loop does not start at its beginning but where it would be had
   it started on the beat the first cell of that run started on, counted in beats at the tempo of the
   clock. The run ends when the slot stops or its cell ends. A one-shot always starts at its
@@ -226,7 +228,9 @@ the set loads.
   which keeps their pitch at any tempo. A cell that starts plays at the pitch of its speed for its
   first 32 ms, while the stretch gets ready, and then crossfades into it, as a deck after a jump
   (`docs/behavior/keylock.md`); a loop goes round without that bridge. A cell that stops fades out
-  what the stretch goes on to play. Key lock needs the key lock threads of the Audio page: without
+  what the stretch goes on to play. Key lock turned on under a cell that plays, or a cell of it
+  turned around or made a one-shot, starts the stretch again from where the cell is, with the
+  same bridge. Key lock needs the key lock threads of the Audio page: without
   them the key turns on and the cells keep the pitch of their speed. It starts off in every slot
   and is not part of a set.
 - **Pitch of a cell.** The manual sets the pitch of a cell in semitone steps in the Advanced panel,

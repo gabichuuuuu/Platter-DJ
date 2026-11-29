@@ -253,14 +253,25 @@ impl RemixPlayer {
         retire(earlier, retired);
     }
 
-    /// Changes how a cell plays, keeping its sample.
+    /// Changes how a cell plays, keeping its sample. A cell that plays turned around or made a
+    /// one-shot goes on from where it is.
     pub(super) fn set_settings(&mut self, at: CellId, settings: CellSettings) {
-        if let Some(cell) = self
-            .slots
-            .get_mut(at.slot)
-            .and_then(|slot| slot.cells.get_mut(at.cell))
+        let engine_rate = self.engine_rate;
+        let Some(slot) = self.slots.get_mut(at.slot) else {
+            return;
+        };
+        let Some(cell) = slot.cells.get_mut(at.cell) else {
+            return;
+        };
+        let read = (cell.settings.mode, cell.settings.reverse) != (settings.mode, settings.reverse);
+        cell.settings = settings;
+        if read
+            && slot
+                .playing
+                .as_ref()
+                .is_some_and(|voice| voice.cell == at.cell)
         {
-            cell.settings = settings;
+            slot.restart_lock(engine_rate);
         }
     }
 
@@ -349,10 +360,14 @@ impl RemixPlayer {
     }
 
     pub(super) fn set_key_lock(&mut self, slot: usize, on: bool) {
+        let engine_rate = self.engine_rate;
         if let Some(slot) = self.slots.get_mut(slot)
             && slot.lock.is_on() != on
         {
             slot.lock.toggle();
+            if on {
+                slot.restart_lock(engine_rate);
+            }
         }
     }
 
@@ -364,8 +379,14 @@ impl RemixPlayer {
         stretch: Option<Stretcher>,
         retired: &mut Producer<Retired>,
     ) {
+        let engine_rate = self.engine_rate;
         let earlier = match self.slots.get_mut(slot) {
-            Some(slot) => slot.lock.replace(stretch),
+            Some(slot) => {
+                let earlier = slot.lock.replace(stretch);
+                // The cell that plays already is the first the new stretch plays.
+                slot.restart_lock(engine_rate);
+                earlier
+            }
             None => stretch,
         };
         if let Err(rtrb::PushError::Full(item)) =
@@ -452,36 +473,17 @@ impl RemixPlayer {
                 if !slot.punch || slot.timeline.is_none() {
                     slot.timeline = Some(beat);
                 }
-                let mut played = 0.0;
-                if let Some(cell) = slot.cells.get(waiting.cell)
-                    && let Some(audio) = &cell.audio
-                {
-                    let rate_ratio = audio.rate().as_f64() / engine_rate;
-                    let end = audio.frames() as f64;
-                    let along = if cell.settings.reverse {
-                        end - 1.0 - position
-                    } else {
-                        position
-                    };
-                    played = along.max(0.0) / rate_ratio;
-                    slot.lock.choose(Source {
-                        part: waiting.cell,
-                        looped: cell.settings.mode == CellMode::Loop,
-                        reverse: cell.settings.reverse,
-                        rate_ratio,
-                    });
-                }
-                // The stretch starts again with the new cell, from where it starts.
-                slot.lock.start_at(played);
                 slot.playing = Some(Voice {
                     cell: waiting.cell,
                     position,
-                    played,
+                    played: 0.0,
                     tempo: 1.0,
                     tail: false,
                     gain: Smoothed::new(1.0, rate, FADE_MS),
                     owned: None,
                 });
+                // The stretch starts again with the new cell, from where it starts.
+                slot.restart_lock(engine_rate);
             }
             if let Some(at) = slot.stop_at
                 && at.is_none_or(|at| beat >= at)
@@ -540,6 +542,44 @@ impl RemixPlayer {
             return None;
         }
         Some(((beat / size).floor() + 1.0) * size)
+    }
+}
+
+impl Slot {
+    /// Counts the frames of the stretch of the voice that plays from where it is in its sample
+    /// now, read with the settings of its cell now, and starts the stretch again there with
+    /// that sample.
+    fn restart_lock(&mut self, engine_rate: f64) {
+        let Self {
+            playing,
+            cells,
+            lock,
+            ..
+        } = self;
+        let Some(voice) = playing else {
+            return;
+        };
+        let Some(cell) = cells.get(voice.cell) else {
+            return;
+        };
+        let Some(audio) = voice.owned.as_ref().or(cell.audio.as_ref()) else {
+            return;
+        };
+        let rate_ratio = audio.rate().as_f64() / engine_rate;
+        let end = audio.frames() as f64;
+        let along = if cell.settings.reverse {
+            end - 1.0 - voice.position
+        } else {
+            voice.position
+        };
+        voice.played = along.max(0.0) / rate_ratio;
+        lock.choose(Source {
+            part: voice.cell,
+            looped: cell.settings.mode == CellMode::Loop,
+            reverse: cell.settings.reverse,
+            rate_ratio,
+        });
+        lock.start_at(voice.played);
     }
 }
 
