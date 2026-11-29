@@ -247,6 +247,8 @@ pub enum MenuTarget {
     Session(SessionId),
     /// The question before the history of a session is deleted.
     ConfirmSessionDelete(SessionId),
+    /// The heading *Remix sets*.
+    RemixSets,
     /// A remix set of the library.
     RemixSet(RemixSetId),
     /// The question before a remix set is deleted.
@@ -753,6 +755,9 @@ fn context_menu(
             .map(|row| texts.format("browser.confirm_delete_set", &[("set", &row.name)])),
         _ => None,
     };
+    let set_import_label = explorer_name
+        .as_deref()
+        .map(|name| texts.format("browser.menu_import_set", &[("folder", name)]));
     let load_set_labels: Vec<(DeckId, String)> = options
         .decks
         .iter()
@@ -1123,28 +1128,28 @@ fn context_menu(
             }
             (entries, id(("tree-session", session)))
         }
-        MenuTarget::RemixSet(set) => {
-            let mut entries: Vec<_> = load_set_labels
-                .iter()
-                .map(|(deck, label)| {
-                    (
-                        Item {
-                            label,
-                            action: Some(AppCommand::RemixSetLoad { deck: *deck, set }.into()),
-                        },
-                        Then::Nothing,
-                    )
-                })
-                .collect();
-            entries.push((
-                Item {
-                    label: texts.get("browser.menu_delete_set"),
-                    action: None,
-                },
-                Then::Menu(MenuTarget::ConfirmRemixSetDelete(set)),
-            ));
-            (entries, id(("tree-remix-set", set)))
-        }
+        MenuTarget::RemixSet(set) => (
+            remix_set_entries(
+                set,
+                &load_set_labels,
+                explorer.zip(export_label.as_deref()),
+                texts.get("browser.menu_delete_set"),
+            ),
+            id(("tree-remix-set", set)),
+        ),
+        MenuTarget::RemixSets => match (explorer, set_import_label.as_deref()) {
+            (Some(path), Some(label)) => (
+                vec![(
+                    Item {
+                        label,
+                        action: Some(AppCommand::RemixSetImport { path: path.clone() }.into()),
+                    },
+                    Then::Nothing,
+                )],
+                id("tree-remix-sets"),
+            ),
+            _ => return false,
+        },
         MenuTarget::ConfirmRemixSetDelete(set) => match question.as_deref() {
             Some(question) => (
                 vec![
@@ -1312,6 +1317,51 @@ fn free_place(collection: &CollectionView) -> Option<usize> {
             .iter()
             .any(|row| row.favourite == Some(*place))
     })
+}
+
+/// The menu of a remix set: a load into each deck of the layout, the export into the folder
+/// the explorer shows, with its label, and the question before the delete.
+fn remix_set_entries<'a>(
+    set: RemixSetId,
+    loads: &'a [(DeckId, String)],
+    export: Option<(&PathBuf, &'a str)>,
+    delete: &'a str,
+) -> Vec<(Item<'a>, Then)> {
+    let mut entries: Vec<_> = loads
+        .iter()
+        .map(|(deck, label)| {
+            (
+                Item {
+                    label,
+                    action: Some(AppCommand::RemixSetLoad { deck: *deck, set }.into()),
+                },
+                Then::Nothing,
+            )
+        })
+        .collect();
+    if let Some((path, label)) = export {
+        entries.push((
+            Item {
+                label,
+                action: Some(
+                    AppCommand::RemixSetExport {
+                        set,
+                        path: path.clone(),
+                    }
+                    .into(),
+                ),
+            },
+            Then::Nothing,
+        ));
+    }
+    entries.push((
+        Item {
+            label: delete,
+            action: None,
+        },
+        Then::Menu(MenuTarget::ConfirmRemixSetDelete(set)),
+    ));
+    entries
 }
 
 /// What an item of a menu does besides its command.
@@ -1787,7 +1837,8 @@ fn remix_sets_node<'a>(cx: &Cx<'a>, collection: &CollectionView, open: Option<bo
         current: false,
         // A press on the heading turns the sets too, and gives it the focus the arrows need.
         action: open.map(|_| AppCommand::BrowserRemixSetsToggle),
-        menu: None,
+        // Its menu imports a set from the folder the explorer shows.
+        menu: Some(MenuTarget::RemixSets),
         takes: None,
         open: open.map(|open| (open, Turn::RemixSets)),
     }
@@ -2590,6 +2641,30 @@ fn toolbar(cx: &mut Cx<'_>, rect: Rect, view: &View<'_>, focus_search: bool) {
             &[
                 ("playlists", &playlists.to_string()),
                 ("tracks", &tracks.to_string()),
+                ("skipped", &skipped.to_string()),
+            ],
+        )),
+        Some(PlaylistFileOutcome::SetExported {
+            folder,
+            cells,
+            skipped,
+        }) => Some(texts.format(
+            "browser.set_exported",
+            &[
+                ("folder", folder),
+                ("cells", &cells.to_string()),
+                ("skipped", &skipped.to_string()),
+            ],
+        )),
+        Some(PlaylistFileOutcome::SetImported {
+            name,
+            cells,
+            skipped,
+        }) => Some(texts.format(
+            "browser.set_imported",
+            &[
+                ("set", name),
+                ("cells", &cells.to_string()),
                 ("skipped", &skipped.to_string()),
             ],
         )),

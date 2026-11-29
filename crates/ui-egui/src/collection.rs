@@ -99,6 +99,10 @@ enum Write {
     ImportPlaylists(Option<NodeId>, PathBuf),
     /// Imports each collection file of a folder: its tracks and its tree of playlists.
     ImportCollections(PathBuf),
+    /// Writes a remix set as a folder of files inside a folder.
+    ExportRemixSet(RemixSetId, PathBuf),
+    /// Keeps the remix set of a folder of files in the library.
+    ImportRemixSet(PathBuf),
 }
 
 /// Collection files of a folder one import reads, by name.
@@ -775,6 +779,26 @@ fn serve(
                         import_collections(library, &folder).unwrap_or(PlaylistFileOutcome::Failed);
                     Reply::PlaylistFile(outcome)
                 }
+                Write::ExportRemixSet(set, folder) => {
+                    let outcome = library
+                        .remix_set(set)
+                        .ok()
+                        .and_then(|set| crate::set_files::export(&set, &folder).ok())
+                        .map_or(PlaylistFileOutcome::Failed, |exported| {
+                            PlaylistFileOutcome::SetExported {
+                                folder: exported.folder,
+                                cells: exported.cells,
+                                skipped: exported.skipped,
+                            }
+                        });
+                    Reply::PlaylistFile(outcome)
+                }
+                Write::ImportRemixSet(folder) => {
+                    changed = true;
+                    Reply::PlaylistFile(
+                        import_remix_set(library, &folder).unwrap_or(PlaylistFileOutcome::Failed),
+                    )
+                }
                 Write::Maintain(job) => {
                     let outcome = match job {
                         Job::List => None,
@@ -919,6 +943,42 @@ fn export_playlist(
 }
 
 /// Writes `tracks` into `folder` as an M3U file, named as [`export_playlist`] names it.
+/// Keeps the remix set of `folder` in the library, under its name or, when a set has that name
+/// already, the first free one after it: an import never replaces a set.
+fn import_remix_set(
+    library: &mut dyn Library,
+    folder: &Path,
+) -> Result<PlaylistFileOutcome, LibraryError> {
+    let Ok(set) = crate::set_files::import(folder) else {
+        return Ok(PlaylistFileOutcome::Failed);
+    };
+    let taken: Vec<String> = library
+        .remix_sets()?
+        .into_iter()
+        .map(|kept| kept.name.to_lowercase())
+        .collect();
+    let Some(name) = (1..=MAX_EXPORT_NAMES)
+        .map(|attempt| {
+            if attempt == 1 {
+                set.name.clone()
+            } else {
+                format!("{} ({attempt})", set.name)
+            }
+        })
+        .find(|name| {
+            !taken.contains(&name.to_lowercase()) && name.chars().count() <= MAX_NAME_CHARS
+        })
+    else {
+        return Ok(PlaylistFileOutcome::Failed);
+    };
+    library.save_remix_set(&name, now(), &set.cells)?;
+    Ok(PlaylistFileOutcome::SetImported {
+        name,
+        cells: set.cells.len(),
+        skipped: set.skipped,
+    })
+}
+
 fn export_tracks(
     library: &dyn Library,
     tracks: &[TrackId],
@@ -1888,6 +1948,31 @@ impl Collection {
     /// Deletes the remix set `set` from the library.
     pub fn delete_remix_set(&mut self, set: RemixSetId) {
         self.change(Change::DeleteRemixSet(set));
+    }
+
+    /// Writes the remix set `set` as a folder of files inside `folder`.
+    pub fn export_remix_set(&mut self, set: RemixSetId, folder: PathBuf) {
+        if self.exchanging || self.available != Some(true) {
+            return;
+        }
+        self.exchanging = true;
+        self.send(Request::Write(Write::ExportRemixSet(set, folder)));
+    }
+
+    /// Keeps the remix set written as files in `folder`.
+    pub fn import_remix_set(&mut self, folder: PathBuf) {
+        if self.exchanging || self.available != Some(true) {
+            return;
+        }
+        self.exchanging = true;
+        self.send(Request::Write(Write::ImportRemixSet(folder)));
+        // As after the import of playlists: the browser waits for the page, which comes after
+        // the tree that lists the new set.
+        let lookup = Lookup {
+            changes: self.lookup.changes.wrapping_add(1),
+            ..self.lookup.clone()
+        };
+        self.ask(lookup);
     }
 
     /// The remix set read for a deck since the last call.
