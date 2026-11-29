@@ -157,8 +157,8 @@ Where it stands:
 - **Pattern player, done.** A mode of an effect unit with four kits of synthesised sounds, eight
   patterns, sixteen steps for each voice, pitch, decay and ducking by the kick, in time with the
   master clock (`docs/behavior/pattern-player.md`, `EffectUnit` in `docs/design/DESIGN.md`).
-  Its settings are not kept between sessions, and its panel and sounds wait for the review of the
-  maintainer.
+  Its settings are kept in the settings file, stopped, and its panel and sounds wait for the
+  review of the maintainer.
 - **Waiting for a decision of the maintainer.** The auxiliary knob and the keys of the MIDI
   clock, which `docs/design/` does not draw yet.
 - **HID controllers, done.** Mappings name the bits, bytes and words of the reports of a

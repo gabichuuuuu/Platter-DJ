@@ -71,9 +71,11 @@ patterns, read on 28 November 2026:
   sixteen step keys for each voice with the four beats a little apart, and the knobs of pitch,
   decay and ducking (`EffectUnit` in `docs/design/DESIGN.md`). The pitch knob stops at its middle,
   0 semitones, and its arrows step a semitone.
-- **Not kept.** The mode is kept in the settings file with the other settings of the unit; the
-  kit, the steps and the knobs of the pattern player are not, and start from their defaults. A
-  change of any of them writes nothing to the settings file.
+- **Kept.** The mode, the kit, the pattern last loaded, the steps of each voice and the four
+  knobs are kept in the settings file with the other settings of the unit, under `pattern`; the
+  play key is not, so Platter starts with every sequence stopped, as it starts with every effect
+  off. A kit, a pattern or a step is written at once and a knob at exit, as the knobs of the unit
+  are. A value out of its range, or steps for other than four voices, reads as its default.
 
 | Command | Effect |
 | --- | --- |
@@ -139,7 +141,9 @@ patterns, read on 28 November 2026:
 - `cargo test -p platter-ui-egui --test panels`: the panel of a unit in pattern mode holds a
   control for each of its commands, in English and Spanish, with no two overlapping; a step key
   toggles its own voice and step, and the pitch knob moves a semitone with each arrow.
-- `cargo test -p platter --bins effects_config`: a command of the pattern player writes nothing
-  to the settings file, and a knob of the unit is written at exit.
+- `cargo test -p platter --bins effects_config`: the play key of the pattern player writes
+  nothing to the settings file, a kit, a pattern or a step is written at once and a knob at exit;
+  the settings of the player come back as they were written, stopped, and a value out of its
+  range reads as its default.
 
 Synthesised signals only; nothing was listened to.
