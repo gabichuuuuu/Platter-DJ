@@ -1,0 +1,200 @@
+//! What a remix set keeps of a remix deck and the commands that give it back:
+//! `docs/behavior/remix-deck.md`, *Remix sets*.
+
+use platter_core::{Bpm, DeckId};
+use platter_engine::{
+    CellId, CellMode, CellRestore, Command, DeckKind, MAX_CELL_GAIN_DB, RemixSnapshot,
+};
+use platter_library::{REMIX_CELLS, REMIX_SLOTS, RemixSet, RemixSetCell};
+
+/// The cells of a deck a set keeps, and how many it leaves out.
+#[derive(Debug, Default, PartialEq)]
+pub struct Kept {
+    pub cells: Vec<RemixSetCell>,
+    /// Captured samples written to no file, because no folder of samples was set.
+    pub without_file: usize,
+    /// Cells whose file is still being decoded: what they will hold is not known yet.
+    pub loading: usize,
+}
+
+/// The cells of `remix` that have a file, with the way each plays.
+pub fn kept_cells(remix: &RemixSnapshot) -> Kept {
+    let mut kept = Kept::default();
+    for (slot, column) in remix.cells.iter().enumerate() {
+        for (cell, info) in column.iter().enumerate() {
+            if remix.loading[slot][cell] {
+                kept.loading += 1;
+                continue;
+            }
+            let Some(info) = info else {
+                continue;
+            };
+            let Some(path) = &info.path else {
+                kept.without_file += 1;
+                continue;
+            };
+            kept.cells.push(RemixSetCell {
+                slot,
+                cell,
+                path: path.to_path_buf(),
+                one_shot: info.mode == CellMode::OneShot,
+                bpm: info.bpm.map(Bpm::value),
+                gain_db: info.gain_db,
+                gate: info.gate,
+                reverse: info.reverse,
+            });
+        }
+    }
+    kept
+}
+
+/// The commands that load `set` into `deck`: the deck becomes a remix deck, each cell of the
+/// set takes its file with the settings kept, and every other cell is emptied. The library
+/// checked the set when it was saved; a gain beyond what a cell takes is brought to its limit and
+/// a tempo outside the range of tempos plays the cell at its own speed.
+pub fn load_commands(deck: DeckId, set: &RemixSet) -> Vec<Command> {
+    let mut commands = Vec::with_capacity(1 + REMIX_SLOTS * REMIX_CELLS);
+    commands.push(Command::DeckTypeSet {
+        deck,
+        kind: DeckKind::Remix,
+    });
+    for slot in 0..REMIX_SLOTS {
+        for cell in 0..REMIX_CELLS {
+            let Some(at) = CellId::new(slot, cell) else {
+                continue;
+            };
+            let kept = set
+                .cells
+                .iter()
+                .find(|kept| kept.slot == slot && kept.cell == cell);
+            commands.push(match kept {
+                Some(kept) => Command::RemixCellRestore {
+                    deck,
+                    at,
+                    path: kept.path.clone(),
+                    restore: CellRestore {
+                        mode: if kept.one_shot {
+                            CellMode::OneShot
+                        } else {
+                            CellMode::Loop
+                        },
+                        bpm: kept.bpm.and_then(|bpm| Bpm::new(bpm).ok()),
+                        gain_db: kept.gain_db.clamp(-MAX_CELL_GAIN_DB, MAX_CELL_GAIN_DB),
+                        gate: kept.gate,
+                        reverse: kept.reverse,
+                    },
+                },
+                None => Command::RemixCellClear { deck, at },
+            });
+        }
+    }
+    commands
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    use platter_engine::CellInfo;
+    use platter_library::{RemixSetId, Timestamp};
+
+    use super::*;
+
+    fn info(path: Option<&str>) -> CellInfo {
+        CellInfo {
+            name: "kick".into(),
+            path: path.map(|path| Arc::from(Path::new(path))),
+            mode: CellMode::OneShot,
+            bpm: Some(Bpm::new(124.0).unwrap()),
+            gain_db: -2.5,
+            seconds: 1.0,
+            gate: true,
+            reverse: false,
+        }
+    }
+
+    #[test]
+    fn a_set_keeps_the_cells_with_a_file_and_counts_the_ones_it_leaves_out() {
+        let mut remix = RemixSnapshot::default();
+        remix.cells[0][0] = Some(info(Some("kick.wav")));
+        remix.cells[1][4] = Some(info(None));
+        // A cell still decoding is counted whether or not it held a sample before.
+        remix.cells[2][2] = Some(info(Some("old.wav")));
+        remix.loading[2][2] = true;
+        remix.loading[3][15] = true;
+        let kept = kept_cells(&remix);
+        assert_eq!((kept.without_file, kept.loading), (1, 2));
+        assert_eq!(
+            kept.cells,
+            vec![RemixSetCell {
+                slot: 0,
+                cell: 0,
+                path: PathBuf::from("kick.wav"),
+                one_shot: true,
+                bpm: Some(124.0),
+                gain_db: -2.5,
+                gate: true,
+                reverse: false,
+            }]
+        );
+    }
+
+    #[test]
+    fn loading_a_set_restores_its_cells_and_empties_the_others() {
+        let cell = |slot, cell, bpm, gain_db| RemixSetCell {
+            slot,
+            cell,
+            path: PathBuf::from("loop.wav"),
+            one_shot: false,
+            bpm,
+            gain_db,
+            gate: false,
+            reverse: true,
+        };
+        let set = RemixSet {
+            id: RemixSetId::new(1),
+            name: "Set".to_owned(),
+            saved: Timestamp(0),
+            cells: vec![cell(0, 1, Some(5.0), 30.0), cell(3, 15, Some(128.0), -1.0)],
+        };
+        let commands = load_commands(DeckId::B, &set);
+        assert_eq!(commands.len(), 1 + 64);
+        assert!(matches!(
+            commands[0],
+            Command::DeckTypeSet {
+                deck: DeckId::B,
+                kind: DeckKind::Remix
+            }
+        ));
+        let restored: Vec<_> = commands
+            .iter()
+            .filter_map(|command| match command {
+                Command::RemixCellRestore { at, restore, .. } => Some((*at, *restore)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(restored.len(), 2);
+        // A tempo outside the range plays at its own speed, a gain beyond the limit is brought to it.
+        assert_eq!(restored[0].0, CellId::new(0, 1).unwrap());
+        assert_eq!(
+            (restored[0].1.bpm, restored[0].1.gain_db, restored[0].1.mode),
+            (None, MAX_CELL_GAIN_DB, CellMode::Loop)
+        );
+        assert_eq!(restored[1].1.bpm, Some(Bpm::new(128.0).unwrap()));
+        assert!(restored[1].1.reverse);
+        let cleared = commands
+            .iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    Command::RemixCellClear {
+                        deck: DeckId::B,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(cleared, 62);
+    }
+}

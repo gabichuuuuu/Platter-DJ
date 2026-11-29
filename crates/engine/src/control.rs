@@ -1848,21 +1848,12 @@ impl Engine {
                 restore,
             } => {
                 ValueError::check("db", restore.gain_db, -MAX_CELL_GAIN_DB, MAX_CELL_GAIN_DB)?;
+                // The cell of a set holds its own sample or none: what it held goes first, so
+                // a file that cannot be read leaves it empty.
+                self.clear_cell(deck, at)?;
                 self.start_remix_load(deck, at, path, Some(restore))?;
             }
-            Command::RemixCellClear { deck, at } => {
-                let control = &mut self.decks[deck.index()].remix;
-                // A decode still running for the cell is forgotten.
-                control.generations[at.slot][at.cell] += 1;
-                control.shown.loading[at.slot][at.cell] = false;
-                self.send_effect_swap(RtCommand::RemixLoad {
-                    deck,
-                    at,
-                    audio: None,
-                    settings: CellSettings::default(),
-                })?;
-                self.decks[deck.index()].remix.shown.cells[at.slot][at.cell] = None;
-            }
+            Command::RemixCellClear { deck, at } => self.clear_cell(deck, at)?,
             Command::RemixCellTrigger { deck, at } => {
                 // A one-shot starts at once while the preference asks for it.
                 let one_shot = self.decks[deck.index()].remix.shown.cells[at.slot][at.cell]
@@ -2092,6 +2083,26 @@ impl Engine {
         }
     }
 
+    /// Empties a cell, stopping it with the fade, and forgets a decode still running for it.
+    /// An empty cell that loads nothing is left as it is.
+    fn clear_cell(&mut self, deck: DeckId, at: CellId) -> Result<(), EngineError> {
+        let control = &mut self.decks[deck.index()].remix;
+        control.generations[at.slot][at.cell] += 1;
+        let empty = control.shown.cells[at.slot][at.cell].is_none();
+        control.shown.loading[at.slot][at.cell] = false;
+        if empty {
+            return Ok(());
+        }
+        self.send_effect_swap(RtCommand::RemixLoad {
+            deck,
+            at,
+            audio: None,
+            settings: CellSettings::default(),
+        })?;
+        self.decks[deck.index()].remix.shown.cells[at.slot][at.cell] = None;
+        Ok(())
+    }
+
     /// Decodes `path` for a cell on a worker thread of its own.
     fn start_remix_load(
         &mut self,
@@ -2111,13 +2122,13 @@ impl Engine {
             .name("platter-sample".to_owned())
             .spawn(move || {
                 let memory = recall.as_ref().and_then(|recall| recall(&path));
-                let result =
-                    decode_sample(&path, memory, analyser.as_ref(), autogain).map(|mut sample| {
-                        if let Some(restore) = restore {
-                            sample.info.restore(restore);
-                        }
-                        Box::new(sample)
-                    });
+                let analyser = restore.is_none().then_some(analyser.as_ref());
+                let result = decode_sample(&path, memory, analyser, autogain).map(|mut sample| {
+                    if let Some(restore) = restore {
+                        sample.info.restore(restore);
+                    }
+                    Box::new(sample)
+                });
                 // The engine may be gone by now; then nobody waits for the result.
                 let _ = reports.send(LoadResult::Remix {
                     deck,

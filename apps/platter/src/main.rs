@@ -18,6 +18,7 @@ mod manager;
 mod mcp;
 mod midi;
 mod png;
+mod remix_sets;
 mod separation;
 mod starting;
 
