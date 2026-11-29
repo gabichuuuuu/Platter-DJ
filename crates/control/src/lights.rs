@@ -11,8 +11,8 @@ use crate::{Control, HidControl, HidPart, MAX_REPORT_BYTES};
 pub const MAX_HID_REPORTS: usize = 16;
 /// Most lights in one mapping.
 pub const MAX_LIGHTS: usize = 1024;
-/// Decks a light may name, `a` to `d`.
-pub const LIGHT_DECKS: usize = 4;
+/// The decks a light may name.
+const DECKS: [&str; 4] = ["a", "b", "c", "d"];
 /// Hotcue slots a light may name, 1 to 8.
 const HOTCUES: u8 = 8;
 
@@ -252,7 +252,7 @@ fn read_light(value: &toml::Value) -> Result<Light, LightProblem> {
     let of_deck = name.starts_with("deck.");
     let deck = match (text("deck")?, of_deck) {
         (Some(letter), true) => Some(
-            ["a", "b", "c", "d"]
+            DECKS
                 .iter()
                 .position(|deck| letter.eq_ignore_ascii_case(deck))
                 .ok_or(LightProblem::BadDeck)?,

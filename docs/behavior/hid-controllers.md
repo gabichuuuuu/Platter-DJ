@@ -23,8 +23,9 @@ become commands. Mappings of MIDI controllers, whose file this extends, are in
   Section* and *Assignable MIDI Controls*, read on 29 November 2026: an assignment is an input
   or an output; outputs, added with their own button, drive the LEDs and meters of a controller
   that takes feedback and show the state of the software, such as a deck that plays, a loop that
-  is on or the type of a hotcue. The manual says nothing of HID outputs, of the values an output
-  sends, or of when the state is sent.
+  is on or the type of a hotcue; a state that holds or not, such as a loop, is sent as 1 or 0.
+  The manual says nothing of HID outputs, gives an output no options of its own, and does not
+  say when the state is sent.
 
 ## What Platter does
 
@@ -185,6 +186,8 @@ off = 0
 - An encoder counter that jumps by more than 127 in one report counts the short way round.
 - A light on a report not declared, past its length, or on a bit or byte another light uses is
   a mistake of the file and refused with its number, as is a report declared twice.
+- Lights in the mapping of a controller that reads a MIDI input do nothing: MIDI controllers
+  have no lights yet.
 - A light of a deck that is not loaded follows the deck all the same: `deck.playing` is off,
   `deck.loaded` too.
 - A fader binding on a `bit` control is a mistake; `encoding` on a `word` is a mistake.

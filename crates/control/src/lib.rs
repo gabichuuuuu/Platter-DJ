@@ -18,8 +18,7 @@ pub const MAX_REPORT_BYTES: usize = 1024;
 
 pub use file::{BindingProblem, MAX_BINDINGS, MAX_FILE_BYTES, MappingError};
 pub use lights::{
-    HidReport, LIGHT_DECKS, Light, LightProblem, LightSource, LightState, MAX_HID_REPORTS,
-    MAX_LIGHTS,
+    HidReport, Light, LightProblem, LightSource, LightState, MAX_HID_REPORTS, MAX_LIGHTS,
 };
 pub use message::Message;
 
