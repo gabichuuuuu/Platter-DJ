@@ -117,9 +117,9 @@ beats of the master clock, a boundary of four beats falls on every fourth beat.
 
 ### Preferences
 
-The Remix Decks page of the preferences, after Decks, holds the two preferences of the manual that
-apply to Platter, in a section *Samples*; both start off and are kept under `[remix]` in the
-settings file, and they act on every remix deck.
+The Remix Decks page of the preferences, after Decks, holds the preferences of the manual that
+apply to Platter, two in a section *Samples* and one in a section *Sets*; all start off and are
+kept under `[remix]` in the settings file, and they act on every remix deck.
 
 - **One-shots start at once** (`remix.one_shot_quantize.toggle`): a one-shot ignores the quantize
   of its deck and starts with the next block; a loop still waits for the boundary. The mode is the
@@ -129,6 +129,8 @@ settings file, and they act on every remix deck.
   the same analysis that finds its tempo; a sample whose loudness is not found keeps 0 dB. The
   gain is set once, on loading: the switch does not change the cells already loaded, and a
   capture keeps 0 dB, since it is not loaded from a file.
+- **Auto-save** (`remix.set.auto_save.toggle`, `auto_save` in the settings file): the set a deck
+  saved or loaded last is saved again under its name when its cells change (*Remix sets*).
 
 Every action is a command:
 
@@ -215,8 +217,20 @@ The menu of a set, with the right button or Shift+F10, loads it into each deck o
 whose header named it goes back to *Remix deck*. The manual drags a set onto a deck; Platter loads
 it from its menu, and a set cannot be dragged yet.
 
+With **auto-save** on, the set a deck saved or loaded last, during this run, is saved again under
+its name whenever what it would keep changes: a sample loaded into a cell or taken out, a mode, a
+tempo, a gain, gate, reverse or a pitch. The save waits until the cells have stayed as they are
+for a second and no cell is still loading, so a gain turned over a second is saved once, at its
+end; a set just loaded is not saved again until something in it changes. A change that has not
+settled when Platter closes is saved as it closes. A deck that neither saved nor loaded a set has
+nothing to save, nor has one that stopped being a remix deck since, and a set deleted from the
+browser is forgotten by every deck that held it, so a later change does not bring it back. A cell
+whose file could not be read when the set was loaded is empty on the deck, and the first change
+saves the set without it. With auto-save off the manual drops the changes; in
+Platter they stay on the deck, as the DJ left them, until a save by hand.
+
 - **Not yet:** the samples of a set as samples of the collection, dragging a set onto a deck,
-  export and import, and the auto-save.
+  and export and import.
 
 ## Differences
 

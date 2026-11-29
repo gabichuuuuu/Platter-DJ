@@ -486,6 +486,8 @@ pub enum AppCommand {
     },
     ImportAtStartToggle,
     CheckAtStartToggle,
+    /// Saves the set a remix deck saved or loaded last on each change to its cells.
+    RemixSetAutoSaveToggle,
     /// Sets how the browser writes keys.
     KeyNotationSet {
         notation: KeyNotation,
@@ -1656,6 +1658,11 @@ pub const APP_SPECS: &[CommandSpec] = &[
         params: &[],
     },
     CommandSpec {
+        id: "remix.set.auto_save.toggle",
+        label: "Save remix sets on each change",
+        params: &[],
+    },
+    CommandSpec {
         id: "library.check_at_start.toggle",
         label: "Check the collection at start",
         params: &[],
@@ -2471,6 +2478,7 @@ impl AppCommand {
                 index: read.index("index")?,
             },
             "library.import_at_start.toggle" => Self::ImportAtStartToggle,
+            "remix.set.auto_save.toggle" => Self::RemixSetAutoSaveToggle,
             "library.check_at_start.toggle" => Self::CheckAtStartToggle,
             "app.analysis_range.set" => Self::AnalysisRangeSet {
                 min: u32::try_from(read.integer("min")?).unwrap_or(0),
@@ -2858,6 +2866,7 @@ impl AppCommand {
             Self::MusicFolderRemove { .. } => "library.music_folder.remove",
             Self::MusicFolderSelect { .. } => "library.music_folder.select",
             Self::ImportAtStartToggle => "library.import_at_start.toggle",
+            Self::RemixSetAutoSaveToggle => "remix.set.auto_save.toggle",
             Self::CheckAtStartToggle => "library.check_at_start.toggle",
             Self::PreviewLoadSelected => "preview.load_selected",
             Self::MidiControllerAdd => "midi.controller.add",

@@ -1280,3 +1280,31 @@ fn a_remix_set_of_the_tree_loads_into_a_deck_and_is_deleted_after_a_question() {
         }]
     );
 }
+
+/// `docs/behavior/remix-deck.md`, *Remix sets*: the heading takes the focus, so the sets can be
+/// shown and hidden without the pointer.
+#[test]
+fn the_heading_of_the_remix_sets_turns_them_with_a_press_or_the_arrows() {
+    let mut stage = Stage::new(sample::remix_deck());
+    stage.shell.state.browser.tree_scroll = 8.0 * 27.0;
+    stage.frame(Vec::new());
+    let heading = stage
+        .shell
+        .controls()
+        .iter()
+        .find(|control| {
+            control.command == "browser.remix_sets.toggle" && control.kind == ControlKind::Keys
+        })
+        .unwrap()
+        .rect
+        .center();
+    assert_eq!(
+        app(&stage.click(heading, PointerButton::Primary)),
+        [AppCommand::BrowserRemixSetsToggle]
+    );
+    // The scene keeps the sets shown: the left arrow on the focused heading hides them.
+    assert_eq!(
+        app(&stage.key(Key::ArrowLeft, Modifiers::NONE)),
+        [AppCommand::BrowserRemixSetsToggle]
+    );
+}

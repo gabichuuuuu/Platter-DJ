@@ -1785,7 +1785,8 @@ fn remix_sets_node<'a>(cx: &Cx<'a>, collection: &CollectionView, open: Option<bo
         depth: 0,
         count: Some(collection.remix_sets.len()),
         current: false,
-        action: None,
+        // A press on the heading turns the sets too, and gives it the focus the arrows need.
+        action: open.map(|_| AppCommand::BrowserRemixSetsToggle),
         menu: None,
         takes: None,
         open: open.map(|open| (open, Turn::RemixSets)),

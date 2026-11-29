@@ -189,6 +189,8 @@ pub struct SettingsView {
     pub music_folder: Option<usize>,
     /// Their music is imported when Platter starts.
     pub import_at_start: bool,
+    /// The set of a remix deck is saved on each change.
+    pub remix_auto_save: bool,
     /// The collection is checked, with the maintenance open, when Platter starts.
     pub check_at_start: bool,
     /// What Platter writes into the files.

@@ -22,7 +22,9 @@ use platter_engine::{
     Command, DeckKind, Engine, EngineError, Event, FxUnit, InputFeed, InputTarget, PlatterAnalyser,
     Processor, Recall, RecordingNames, StemRecall, TempoRange,
 };
-use platter_library::{Library, LibraryError, RemixSet, SqliteLibrary, Timestamp, back_up};
+use platter_library::{
+    Library, LibraryError, RemixSet, RemixSetId, SqliteLibrary, Timestamp, back_up,
+};
 use platter_mcp::json::Value as McpValue;
 use platter_mcp::{Host, Server};
 use platter_ui_egui::collection::Collection;
@@ -266,6 +268,8 @@ pub struct PlatterApp {
     keeping: Keeping,
     /// The music folder the Library page shows.
     music_folder: Option<usize>,
+    /// The set each deck saved or loaded last, by name, and its auto-save.
+    remix_sets: crate::remix_sets::DeckSets,
     /// What the library still does at start; `None` once it is done.
     starting: Option<Starting>,
     /// What the window shares with the analysis of the collection in the background.
@@ -413,6 +417,7 @@ impl PlatterApp {
             background,
             background_reports,
             music_folder: None,
+            remix_sets: Default::default(),
             starting: None,
             backup_failure,
         };
@@ -1572,6 +1577,13 @@ impl PlatterApp {
     }
 
     fn run_engine(&mut self, command: Command) -> Result<(), EngineError> {
+        // A deck that stops being a remix deck has no set left to save: auto-save would keep
+        // what the deck holds next over the set.
+        if let Command::DeckTypeSet { deck, kind } = &command
+            && *kind != DeckKind::Remix
+        {
+            self.remix_sets.left(*deck);
+        }
         match &command {
             // The rules of loading of the Decks page: a playing deck takes no track.
             Command::DeckLoad { deck, path }
@@ -1670,6 +1682,7 @@ impl PlatterApp {
         }
         match command {
             AppCommand::RemixSetSave { deck, ref name } => self.save_remix_set(deck, name),
+            AppCommand::RemixSetDelete { set } => self.forget_remix_set(set),
             AppCommand::BrowserStemsGenerate => {
                 if let Some((track, path, name)) = self.browser.selected_collection_track()
                     && let Err(why) = self.separation.start(track, path, name)
@@ -1903,6 +1916,10 @@ impl PlatterApp {
                 self.settings.import_at_start = !self.settings.import_at_start;
                 self.save_settings();
             }
+            AppCommand::RemixSetAutoSaveToggle => {
+                self.settings.remix_auto_save = !self.settings.remix_auto_save;
+                self.save_settings();
+            }
             AppCommand::CheckAtStartToggle => {
                 self.settings.check_at_start = !self.settings.check_at_start;
                 self.save_settings();
@@ -2110,6 +2127,7 @@ impl PlatterApp {
                 ),
             );
         }
+        self.remix_sets.saved(deck, name, kept.cells.clone());
         self.browser.save_remix_set(name.to_owned(), kept.cells);
     }
 
@@ -2118,6 +2136,40 @@ impl PlatterApp {
         for command in crate::remix_sets::load_commands(deck, set) {
             self.dispatch(Action::Engine(command));
         }
+        self.remix_sets.loaded(deck, &set.name);
+    }
+
+    /// The decks that saved or loaded the set `set` forget it, so auto-save does not bring a
+    /// deleted set back.
+    fn forget_remix_set(&mut self, set: RemixSetId) {
+        if let Some(row) = self
+            .browser
+            .view()
+            .collection
+            .and_then(|collection| collection.remix_sets.into_iter().find(|row| row.id == set))
+        {
+            self.remix_sets.deleted(&row.name);
+        }
+    }
+
+    /// Saves again the set of each remix deck whose cells changed, while the preference asks
+    /// for it; `closing` saves what has not settled yet too.
+    fn auto_save_remix_sets(&mut self, closing: bool) {
+        if !self.settings.remix_auto_save {
+            return;
+        }
+        let now = Instant::now();
+        let snapshot = self.engine.snapshot();
+        for deck in DeckId::ALL {
+            let state = &snapshot.decks[deck.index()];
+            if state.controls.kind != DeckKind::Remix {
+                continue;
+            }
+            let kept = crate::remix_sets::kept_cells(&state.remix);
+            if let Some((name, cells)) = self.remix_sets.due(deck, &kept, now, closing) {
+                self.browser.save_remix_set(name, cells);
+            }
+        }
     }
 
     /// Takes in what happened in the background since the last frame.
@@ -2125,6 +2177,7 @@ impl PlatterApp {
         if let Some((deck, set)) = self.browser.take_loaded_set() {
             self.load_remix_set(deck, &set);
         }
+        self.auto_save_remix_sets(false);
         for why in self.browser.take_unwritten() {
             self.log(Level::Warning, &format!("cannot write the tags of {why}"));
         }
@@ -2401,6 +2454,7 @@ impl PlatterApp {
             music_folders: self.settings.music_folders.clone(),
             music_folder: self.music_folder,
             import_at_start: self.settings.import_at_start,
+            remix_auto_save: self.settings.remix_auto_save,
             check_at_start: self.settings.check_at_start,
             controllers: self.manager_view(),
             tag_writing: self.settings.tag_writing,
@@ -2456,6 +2510,7 @@ impl eframe::App for PlatterApp {
         self.background.stop.store(true, Ordering::Relaxed);
         // The knobs of the effects are saved here, not at every step of a drag.
         self.save_settings();
+        self.auto_save_remix_sets(true);
         for (path, kept) in self.keeping.flush() {
             self.browser.keep(path, kept);
         }

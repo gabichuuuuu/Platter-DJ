@@ -571,6 +571,8 @@ pub struct Settings {
     /// the gain of autogain.
     pub remix_one_shot_unquantized: bool,
     pub remix_autogain: bool,
+    /// The set a remix deck saved or loaded last is saved again on each change.
+    pub remix_auto_save: bool,
     /// Key lock runs on worker threads, from the Audio page.
     pub key_lock_threads: bool,
     /// The music folders of the Library page, whose music is imported at start while
@@ -649,6 +651,7 @@ impl Default for Settings {
             load_stopped_only: false,
             remix_one_shot_unquantized: false,
             remix_autogain: false,
+            remix_auto_save: false,
             key_lock_threads: true,
             music_folders: Vec::new(),
             import_at_start: true,
@@ -817,6 +820,7 @@ impl Settings {
             remix_one_shot_unquantized: flag(table("remix"), "one_shots_unquantized")
                 .unwrap_or(defaults.remix_one_shot_unquantized),
             remix_autogain: flag(table("remix"), "autogain").unwrap_or(defaults.remix_autogain),
+            remix_auto_save: flag(table("remix"), "auto_save").unwrap_or(defaults.remix_auto_save),
             key_lock_threads: flag(audio, "key_lock_threads").unwrap_or(defaults.key_lock_threads),
             columns: table("browser")
                 .and_then(|table| table.get("columns"))
@@ -1043,6 +1047,10 @@ impl Settings {
             "autogain".to_owned(),
             toml::Value::Boolean(self.remix_autogain),
         );
+        remix.insert(
+            "auto_save".to_owned(),
+            toml::Value::Boolean(self.remix_auto_save),
+        );
         root.insert("remix".to_owned(), toml::Value::Table(remix));
         let mut browser = toml::Table::new();
         if let Some(folder) = self.folder.as_ref().and_then(|folder| folder.to_str()) {
@@ -1219,6 +1227,7 @@ mod tests {
             load_stopped_only: true,
             remix_one_shot_unquantized: true,
             remix_autogain: true,
+            remix_auto_save: true,
             key_lock_threads: false,
             music_folders: vec![PathBuf::from("Music"), PathBuf::from("Sets with ñ")],
             import_at_start: false,
