@@ -31,6 +31,9 @@ pub struct CellInfo {
     /// The cell plays only while its key is held.
     pub gate: bool,
     pub reverse: bool,
+    /// Semitones key lock shifts the cell by, -12 to 12; heard only with the key lock of its
+    /// slot on.
+    pub pitch: f64,
 }
 
 /// How a cell of a saved set plays, given back to it when the set is loaded:
@@ -61,6 +64,7 @@ impl CellInfo {
             gain: 10f64.powf(self.gain_db / 20.0) as f32,
             gate: self.gate,
             reverse: self.reverse,
+            pitch: 2f64.powf(self.pitch / 12.0),
         }
     }
 }
@@ -209,6 +213,7 @@ pub(crate) fn capture_sample(
             seconds,
             gate: false,
             reverse: false,
+            pitch: 0.0,
         },
     })
 }
@@ -237,6 +242,7 @@ pub(crate) fn loop_sample(
             seconds,
             gate: false,
             reverse: false,
+            pitch: 0.0,
         },
     })
 }
@@ -359,6 +365,7 @@ pub(crate) fn decode_sample(
             seconds,
             gate: false,
             reverse: false,
+            pitch: 0.0,
         },
     })
 }

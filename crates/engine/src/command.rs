@@ -466,6 +466,12 @@ pub enum Command {
         at: CellId,
         db: f64,
     },
+    /// The pitch of a cell in whole semitones, heard with the key lock of its slot on.
+    RemixCellPitchSet {
+        deck: DeckId,
+        at: CellId,
+        semitones: f64,
+    },
     /// Stops the cell of a slot on the next boundary.
     RemixSlotStop {
         deck: DeckId,
@@ -835,6 +841,8 @@ const PLAY_DIRECTIONS: &[&str] = &["forward", "reverse"];
 const QUANTIZE_SIZES: &[&str] = &["none", "1", "2", "4", "8", "16"];
 /// The most the gain of a cell moves either way, in decibels.
 pub const MAX_CELL_GAIN_DB: f64 = 12.0;
+/// Semitones the pitch of a remix cell moves by, up or down.
+pub const MAX_CELL_PITCH: f64 = 12.0;
 const INPUT_TARGETS: &[&str] = &[
     "deck_a", "deck_b", "deck_c", "deck_d", "aux", "recorder", "fx_send",
 ];
@@ -1657,6 +1665,16 @@ pub const SPECS: &[CommandSpec] = &[
             REMIX_SLOT,
             REMIX_CELL,
             number("db", -MAX_CELL_GAIN_DB, MAX_CELL_GAIN_DB),
+        ],
+    },
+    CommandSpec {
+        id: "remix.cell.pitch.set",
+        label: "Pitch of a cell",
+        params: &[
+            DECK,
+            REMIX_SLOT,
+            REMIX_CELL,
+            number("semitones", -MAX_CELL_PITCH, MAX_CELL_PITCH),
         ],
     },
     CommandSpec {
@@ -2989,6 +3007,11 @@ impl Command {
                 at: read.cell()?,
                 db: read.number("db")?,
             },
+            "remix.cell.pitch.set" => Self::RemixCellPitchSet {
+                deck: read.deck()?,
+                at: read.cell()?,
+                semitones: read.number("semitones")?,
+            },
             "remix.slot.stop" => Self::RemixSlotStop {
                 deck: read.deck()?,
                 slot: read.index("slot", REMIX_SLOTS)?,
@@ -3219,6 +3242,7 @@ impl Command {
             Self::RemixCellBpmSet { .. } => "remix.cell.bpm.set",
             Self::RemixCellBpmClear { .. } => "remix.cell.bpm.clear",
             Self::RemixCellGainSet { .. } => "remix.cell.gain.set",
+            Self::RemixCellPitchSet { .. } => "remix.cell.pitch.set",
             Self::RemixSlotStop { .. } => "remix.slot.stop",
             Self::RemixSlotVolumeSet { .. } => "remix.slot.volume.set",
             Self::RemixSlotMuteToggle { .. } => "remix.slot.mute.toggle",

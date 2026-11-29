@@ -52,8 +52,8 @@ features of the workspace, release build, Windows x64, 48 kHz, on synthesised si
 - A deck that becomes a remix deck pauses the track it holds, whose stretches are then asked for
   nothing, so its four slots are all it plays through: sixteen stretches at most for four decks,
   the case ADR 0039 measured.
-- The pitch of a cell in semitones, which the manual sets only under key lock, comes next on this
-  stretch.
+- The pitch of a cell in semitones, which the manual sets only under key lock, is the pitch the
+  stretch plays that cell at; without key lock it is not heard.
 
 ## How it was measured
 

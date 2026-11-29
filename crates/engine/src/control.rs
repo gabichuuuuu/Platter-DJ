@@ -28,10 +28,10 @@ use crate::analyser::{Analyser, PlatterAnalyser, TrackAnalysis};
 use crate::broadcast::{BroadcastSettings, BroadcastSnapshot, Broadcaster, offered};
 use crate::command::{
     CROSSFADER_STEP, ClockMode, Command, CrossfaderDirection, CueStep, Direction, MAX_BPM_STEP,
-    MAX_CEILING_DB, MAX_CELL_GAIN_DB, MAX_CHANNEL_GAIN_DB, MAX_DRIVE_DB, MAX_FADE_BEATS,
-    MAX_HEADPHONE_GAIN_DB, MAX_KEY_SHIFT, MAX_MARKER_MOVE_SECONDS, MAX_MASTER_GAIN_DB, MAX_NUDGE,
-    MAX_RELEASE_MS, MAX_SEEK_SECONDS, MIN_CEILING_DB, MIN_FADE_BEATS, MIN_RELEASE_MS, MixerMode,
-    MoveMode, MoveSize, SizeStep, SyncMode,
+    MAX_CEILING_DB, MAX_CELL_GAIN_DB, MAX_CELL_PITCH, MAX_CHANNEL_GAIN_DB, MAX_DRIVE_DB,
+    MAX_FADE_BEATS, MAX_HEADPHONE_GAIN_DB, MAX_KEY_SHIFT, MAX_MARKER_MOVE_SECONDS,
+    MAX_MASTER_GAIN_DB, MAX_NUDGE, MAX_RELEASE_MS, MAX_SEEK_SECONDS, MIN_CEILING_DB,
+    MIN_FADE_BEATS, MIN_RELEASE_MS, MixerMode, MoveMode, MoveSize, SizeStep, SyncMode,
 };
 use crate::effects::{EffectControls, FxUnit, UnitControls, index_of};
 use crate::peaks::WaveformPeaks;
@@ -1668,6 +1668,7 @@ impl Engine {
             | Command::RemixCellBpmSet { .. }
             | Command::RemixCellBpmClear { .. }
             | Command::RemixCellGainSet { .. }
+            | Command::RemixCellPitchSet { .. }
             | Command::RemixSlotStop { .. }
             | Command::RemixSlotVolumeSet { .. }
             | Command::RemixSlotMuteToggle { .. }
@@ -1903,6 +1904,16 @@ impl Engine {
             Command::RemixCellGainSet { deck, at, db } => {
                 let db = ValueError::check("db", db, -MAX_CELL_GAIN_DB, MAX_CELL_GAIN_DB)?;
                 self.update_cell(deck, at, |cell| cell.gain_db = db)?;
+            }
+            Command::RemixCellPitchSet {
+                deck,
+                at,
+                semitones,
+            } => {
+                let semitones =
+                    ValueError::check("semitones", semitones, -MAX_CELL_PITCH, MAX_CELL_PITCH)?;
+                // The manual moves the pitch of a cell in semitone steps.
+                self.update_cell(deck, at, |cell| cell.pitch = semitones.round())?;
             }
             Command::RemixSlotStop { deck, slot } => {
                 self.send(RtCommand::RemixStop { deck, slot })?;

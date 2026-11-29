@@ -156,6 +156,7 @@ Every action is a command:
 | `remix.autogain.toggle` | Samples loaded from now on get the gain of autogain, or keep 0 dB |
 | `remix.slot.punch.toggle` | Switches the punch mode of the slot |
 | `remix.slot.keylock.toggle` | Switches the key lock of the slot |
+| `remix.cell.pitch.set` | `semitones` -12 to 12, rounded to whole semitones: the pitch of the cell under key lock |
 | `remix.quantize.set` | `beats` `none`, `1`, `2`, `4`, `8` or `16` |
 | `remix.page.set` | `page` 1 to 4: the four cells of each slot the face shows; kept for the session |
 | `remix.set.name` | `deck`: opens the field that names the set to save |
@@ -228,8 +229,11 @@ the set loads.
   what the stretch goes on to play. Key lock needs the key lock threads of the Audio page: without
   them the key turns on and the cells keep the pitch of their speed. It starts off in every slot
   and is not part of a set.
-- **No pitch per cell yet.** The pitch of a cell in semitones, which the manual sets under key lock,
-  comes later.
+- **Pitch of a cell.** The manual sets the pitch of a cell in semitone steps in the Advanced panel,
+  with the key lock of its slot on. `remix.cell.pitch.set` takes -12 to 12 semitones and rounds to
+  the nearest whole one; the menu of the cell moves it a semitone up or down. It is kept with the
+  cell and heard only while the key lock of its slot is on; off, the cell plays at the pitch of its
+  speed. A set does not keep it yet.
 - **The effect send starts off.** The manual gives each slot a send to the effect units and does
   not say how it starts. Platter keeps a slot out of the effects until its FX key is on, so an
   effect switched on for a track does not reach a sample by surprise; before this key existed every
