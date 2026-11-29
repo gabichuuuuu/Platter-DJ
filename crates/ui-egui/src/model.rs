@@ -225,6 +225,9 @@ pub struct ControllerManager {
     pub controllers: Vec<ControllerRow>,
     /// The MIDI inputs of the system, by name.
     pub inputs: Vec<String>,
+    /// The HID devices of the system, by the label the page shows: offered after the MIDI
+    /// inputs.
+    pub hid_devices: Vec<String>,
     /// The controller the page shows.
     pub selected: Option<usize>,
     /// The assignment Learn, Duplicate and Delete act on.
@@ -241,6 +244,7 @@ impl Default for ControllerManager {
         Self {
             controllers: Vec::new(),
             inputs: Vec::new(),
+            hid_devices: Vec::new(),
             selected: None,
             binding: None,
             learning: false,

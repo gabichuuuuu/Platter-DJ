@@ -233,6 +233,9 @@ Everything known to be missing, unfinished or not yet listened to.
   open and lights on their messages. There are no lights on the controllers yet. No real
   controller has been tried: the path from a MIDI input to the engine is tested with invented
   messages only.
+- A controller can read a HID device instead of a MIDI input, chosen on the same page, with a
+  mapping written by hand: there is no learn mode for HID and nothing is sent to the device
+  (`docs/behavior/hid-controllers.md`). Its reports are tested with invented ones only.
 
 </details>
 

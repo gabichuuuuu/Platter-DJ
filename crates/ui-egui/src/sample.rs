@@ -434,6 +434,7 @@ fn controllers() -> ControllerManager {
         learning: false,
         target: DeckId::A,
         importable: vec![PathBuf::from(format!("{FOLDER}/club-controller.toml"))],
+        hid_devices: vec!["Pad controller (HID 1234:abcd, ff00:0001)".to_owned()],
     }
 }
 

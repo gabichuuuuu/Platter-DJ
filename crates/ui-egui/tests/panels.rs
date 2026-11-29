@@ -282,6 +282,16 @@ fn states() -> Vec<State> {
     let preparation = sample::in_layout(BuiltIn::Preparation);
     let browser_layout = sample::in_layout(BuiltIn::Browser);
     // The second of three personal layouts, active, which can move up and down.
+    // The second controller reads a HID device: its input shows the device. The system has
+    // no MIDI input, so the list offers two HID devices first.
+    let mut hid = sample::playing();
+    let manager = &mut hid.settings.controllers;
+    manager.inputs.clear();
+    manager
+        .hid_devices
+        .push("Second pad (HID 1234:abce, ff00:0001)".to_owned());
+    manager.controllers[1].input = manager.hid_devices[0].clone();
+    manager.selected = Some(1);
     let mut second = sample::playing();
     let first = second.settings.layouts.personal[0].clone();
     for name in ["Late set", "Closing"] {
@@ -415,6 +425,11 @@ fn states() -> Vec<State> {
         state(
             "preferences-controllers",
             sample::playing(),
+            Some(SettingsPage::Controllers),
+        ),
+        state(
+            "preferences-controllers-hid",
+            hid,
             Some(SettingsPage::Controllers),
         ),
         state(

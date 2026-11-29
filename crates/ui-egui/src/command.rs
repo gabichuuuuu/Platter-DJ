@@ -379,6 +379,11 @@ pub enum AppCommand {
         index: usize,
         input: String,
     },
+    /// The controller reads the HID device `device` of the list the page shows.
+    MidiHidSet {
+        index: usize,
+        device: usize,
+    },
     MidiMappingImport {
         index: usize,
         path: PathBuf,
@@ -1546,6 +1551,11 @@ pub const APP_SPECS: &[CommandSpec] = &[
         ],
     },
     CommandSpec {
+        id: "midi.hid.set",
+        label: "Set the HID device of a controller",
+        params: &[number("index", 0.0, 7.0), number("device", 0.0, 63.0)],
+    },
+    CommandSpec {
         id: "midi.mapping.import",
         label: "Import a mapping",
         params: &[
@@ -2313,6 +2323,10 @@ impl AppCommand {
                 index: read.index("index")?,
                 input: read.text("input")?.to_owned(),
             },
+            "midi.hid.set" => Self::MidiHidSet {
+                index: read.index("index")?,
+                device: read.index("device")?,
+            },
             "midi.mapping.import" => Self::MidiMappingImport {
                 index: read.index("index")?,
                 path: PathBuf::from(read.text("path")?),
@@ -2790,6 +2804,7 @@ impl AppCommand {
             Self::MidiControllerRemove { .. } => "midi.controller.remove",
             Self::MidiControllerSelect { .. } => "midi.controller.select",
             Self::MidiInputSet { .. } => "midi.input.set",
+            Self::MidiHidSet { .. } => "midi.hid.set",
             Self::MidiMappingImport { .. } => "midi.mapping.import",
             Self::MidiMappingExport { .. } => "midi.mapping.export",
             Self::MidiBindingSelect { .. } => "midi.binding.select",

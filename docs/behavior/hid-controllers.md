@@ -80,15 +80,26 @@ param = "delta"
 - A device that is let go stops being read at its next report or error: a read that waits for the
   device cannot be cut short (`docs/decisions/0044-hid-devices.md`).
 
+### In the controller manager
+
+The input of a controller on the Controllers page of the preferences lists the MIDI inputs of the
+system and then its HID devices, at most 64, each named by its name, its vendor and product
+numbers and the usage page and usage of its interface: `Pad (HID 1234:abcd, ff00:0001)`. Choosing
+one (`midi.hid.set`) makes the controller read that device with its mapping, whose `hid` bindings
+act on its reports; choosing a MIDI input again (`midi.input.set`) goes back to messages. The
+settings file keeps the device under `hid` in the entry of the controller, with its name and its
+four numbers, and Platter opens it at start like a MIDI input. A device that is not there, or that
+the system keeps, leaves the controller closed with the error on the page and in the log.
+
 ## Differences
 
 - **No shipped mappings.** Platter ships no mapping for any HID device: the layout of the reports of
   a controller is the vendor's, and Platter only maps a device from a public description or from what
   its user finds. Mappings are written by hand.
 - **No learn mode for HID yet**, no HID output (lights and screens), and no reading of the report
-  descriptor.
-- **The application does not open HID devices yet.** This version reads devices and turns reports
-  into commands; choosing a HID device in the controller manager comes with its page.
+  descriptor. While Learn is on for a HID controller its reports are taken without acting.
+- **The list of devices is read when the Controllers page opens**, like the MIDI inputs: a device
+  plugged in later shows the next time.
 
 ## Edge cases
 
@@ -100,6 +111,8 @@ param = "delta"
 
 ## Tests
 
-`cargo test -p platter-control --test hid` (the bindings and reports) and
-`cargo test -p platter-device-io` (the queue of reports), with synthesised reports only. Listing
-the devices was tried on Windows x64; opening and reading a real controller was not.
+`cargo test -p platter-control --test hid` (the bindings and reports),
+`cargo test -p platter-device-io` (the queue of reports) and `cargo test -p platter --bins`
+(a report through the mapping of the application, and the device kept in the settings file), with
+synthesised reports only. Listing the devices was tried on Windows x64; opening and reading a real
+controller from the page was not.

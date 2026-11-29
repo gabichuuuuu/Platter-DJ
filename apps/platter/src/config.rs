@@ -330,13 +330,48 @@ pub fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// A MIDI controller the settings file names: its input and its mapping file.
+/// A controller the settings file names: its input and its mapping file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Controller {
-    /// Name of the MIDI input, as the system gives it.
+    /// Name of the MIDI input, as the system gives it, or of the HID device.
     pub input: String,
     /// The mapping file; without a folder, in the folder of the settings file.
     pub mapping: PathBuf,
+    /// The HID device the controller reads instead of a MIDI input:
+    /// `docs/behavior/hid-controllers.md`, *Devices*.
+    pub hid: Option<platter_device_io::HidDevice>,
+}
+
+/// A HID device kept under `hid` in an entry of `[[midi]]`: its name and four numbers.
+fn read_hid(entry: &toml::Table) -> Option<platter_device_io::HidDevice> {
+    let table = entry.get("hid")?.as_table()?;
+    let number = |key: &str| {
+        table
+            .get(key)
+            .and_then(toml::Value::as_integer)
+            .and_then(|value| u16::try_from(value).ok())
+    };
+    Some(platter_device_io::HidDevice {
+        name: table.get("name")?.as_str()?.to_owned(),
+        vendor: number("vendor")?,
+        product: number("product")?,
+        usage_page: number("usage_page")?,
+        usage: number("usage")?,
+    })
+}
+
+fn write_hid(device: &platter_device_io::HidDevice) -> toml::Value {
+    let mut table = toml::Table::new();
+    table.insert("name".to_owned(), toml::Value::String(device.name.clone()));
+    for (key, value) in [
+        ("vendor", device.vendor),
+        ("product", device.product),
+        ("usage_page", device.usage_page),
+        ("usage", device.usage),
+    ] {
+        table.insert(key.to_owned(), toml::Value::Integer(i64::from(value)));
+    }
+    toml::Value::Table(table)
 }
 
 /// The most the MIDI clock is sent earlier or later than the audio, in milliseconds.
@@ -872,6 +907,7 @@ impl Settings {
                             (!input.is_empty() && !mapping.is_empty()).then(|| Controller {
                                 input,
                                 mapping: PathBuf::from(mapping),
+                                hid: read_hid(entry),
                             })
                         })
                         .take(MAX_CONTROLLERS)
@@ -1089,6 +1125,9 @@ impl Settings {
                     "mapping".to_owned(),
                     toml::Value::String(controller.mapping.to_str()?.to_owned()),
                 );
+                if let Some(device) = &controller.hid {
+                    entry.insert("hid".to_owned(), write_hid(device));
+                }
                 Some(toml::Value::Table(entry))
             })
             .collect();
@@ -1202,10 +1241,18 @@ mod tests {
                 Controller {
                     input: "Example Controller".to_owned(),
                     mapping: PathBuf::from("example.toml"),
+                    hid: None,
                 },
                 Controller {
                     input: "Second \"Pad\" 2".to_owned(),
                     mapping: PathBuf::from("mappings").join("pad.toml"),
+                    hid: Some(platter_device_io::HidDevice {
+                        name: "Second \"Pad\" 2".to_owned(),
+                        vendor: 0x1234,
+                        product: 0xabcd,
+                        usage_page: 0xff00,
+                        usage: 1,
+                    }),
                 },
             ],
             input: super::InputSettings {

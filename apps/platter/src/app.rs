@@ -247,6 +247,8 @@ pub struct PlatterApp {
     manager: Manager,
     /// The MIDI inputs of the system, as the last look found them.
     midi_inputs: Vec<String>,
+    /// The HID devices of the system, as the last look found them.
+    hid_devices: Vec<platter_device_io::HidDevice>,
     /// The mapping files in the folder the explorer shows, which the page offers to import.
     importable: Vec<PathBuf>,
     /// The context of the window, which the MIDI inputs wake.
@@ -395,6 +397,7 @@ impl PlatterApp {
             controllers: Vec::new(),
             manager: Manager::default(),
             midi_inputs: Vec::new(),
+            hid_devices: Vec::new(),
             importable: Vec::new(),
             context: context.clone(),
             last_midi: None,
@@ -666,7 +669,7 @@ impl PlatterApp {
                 }
             };
             let context = self.context.clone();
-            match midi::Controller::open(&entry.input, mapping, move || context.request_repaint()) {
+            match midi::Controller::open(entry, mapping, move || context.request_repaint()) {
                 Ok(controller) => {
                     self.log(
                         Level::Info,
@@ -676,7 +679,7 @@ impl PlatterApp {
                     self.manager.problems.push(None);
                 }
                 Err(error) => {
-                    self.log(Level::Warning, &format!("MIDI: {error}"));
+                    self.log(Level::Warning, &error.to_string());
                     self.manager.problems.push(Some(error.to_string()));
                 }
             }
@@ -708,10 +711,12 @@ impl PlatterApp {
         }
     }
 
-    /// Looks for the MIDI inputs of the system and the mapping files of the folder the
-    /// explorer shows, for the Controllers page.
+    /// Looks for the MIDI inputs and the HID devices of the system and the mapping files of
+    /// the folder the explorer shows, for the Controllers page.
     fn scan_midi(&mut self) {
         self.midi_inputs = platter_device_io::inputs().unwrap_or_default();
+        self.hid_devices = platter_device_io::hid_devices().unwrap_or_default();
+        self.hid_devices.truncate(midi::MAX_HID_DEVICES);
         self.importable = self
             .browser
             .current()
@@ -813,7 +818,11 @@ impl PlatterApp {
                     self.log(Level::Warning, &format!("MIDI mapping: {error}"));
                     return;
                 }
-                self.settings.midi.push(Controller { input, mapping });
+                self.settings.midi.push(Controller {
+                    input,
+                    mapping,
+                    hid: None,
+                });
                 self.save_settings();
                 self.manager.selected = Some(self.settings.midi.len() - 1);
                 self.manager.binding = None;
@@ -839,6 +848,18 @@ impl PlatterApp {
             AppCommand::MidiInputSet { index, input } => {
                 if let Some(entry) = self.settings.midi.get_mut(index) {
                     entry.input = input;
+                    entry.hid = None;
+                    self.save_settings();
+                    self.open_controllers();
+                }
+            }
+            AppCommand::MidiHidSet { index, device } => {
+                let Some(device) = self.hid_devices.get(device).cloned() else {
+                    return;
+                };
+                if let Some(entry) = self.settings.midi.get_mut(index) {
+                    entry.input = device.name.clone();
+                    entry.hid = Some(device);
                     self.save_settings();
                     self.open_controllers();
                 }
@@ -963,7 +984,10 @@ impl PlatterApp {
                 .iter()
                 .enumerate()
                 .map(|(index, entry)| ControllerRow {
-                    input: entry.input.clone(),
+                    input: entry
+                        .hid
+                        .as_ref()
+                        .map_or_else(|| entry.input.clone(), midi::hid_label),
                     mapping: entry
                         .mapping
                         .file_name()
@@ -979,6 +1003,7 @@ impl PlatterApp {
                 })
                 .collect(),
             inputs: self.midi_inputs.clone(),
+            hid_devices: self.hid_devices.iter().map(midi::hid_label).collect(),
             selected: self.manager.selected,
             binding: self.manager.binding,
             learning: self.manager.learning,
@@ -1699,6 +1724,7 @@ impl PlatterApp {
             | AppCommand::MidiControllerRemove { .. }
             | AppCommand::MidiControllerSelect { .. }
             | AppCommand::MidiInputSet { .. }
+            | AppCommand::MidiHidSet { .. }
             | AppCommand::MidiMappingImport { .. }
             | AppCommand::MidiMappingExport { .. }
             | AppCommand::MidiBindingSelect { .. }
