@@ -45,6 +45,8 @@ pub struct CellRestore {
     pub gain_db: f64,
     pub gate: bool,
     pub reverse: bool,
+    /// Semitones, -12 to 12; rounded to whole ones when restored.
+    pub pitch: f64,
 }
 
 impl CellInfo {
@@ -55,6 +57,7 @@ impl CellInfo {
         self.gain_db = restore.gain_db;
         self.gate = restore.gate;
         self.reverse = restore.reverse;
+        self.pitch = restore.pitch.round();
     }
 
     pub(crate) fn settings(&self) -> CellSettings {

@@ -190,6 +190,8 @@ pub struct RemixSetCell {
     pub gain_db: f64,
     pub gate: bool,
     pub reverse: bool,
+    /// Semitones key lock shifts the cell by.
+    pub pitch: f64,
 }
 
 /// A remix set as the browser lists it.

@@ -901,6 +901,7 @@ fn a_cell_of_a_set_is_loaded_with_the_settings_the_set_kept() {
         gain_db: -6.0,
         gate: true,
         reverse: true,
+        pitch: -5.0,
     };
     rig.send(Command::RemixCellRestore {
         deck: A,
@@ -913,8 +914,15 @@ fn a_cell_of_a_set_is_loaded_with_the_settings_the_set_kept() {
         .clone()
         .unwrap();
     assert_eq!(
-        (info.mode, info.bpm, info.gain_db, info.gate, info.reverse),
-        (CellMode::OneShot, restore.bpm, -6.0, true, true)
+        (
+            info.mode,
+            info.bpm,
+            info.gain_db,
+            info.gate,
+            info.reverse,
+            info.pitch
+        ),
+        (CellMode::OneShot, restore.bpm, -6.0, true, true, -5.0)
     );
     assert_eq!(info.path.as_deref(), Some(path.as_path()));
     // A plain load names its file too, and takes the settings of the decode.
@@ -931,6 +939,20 @@ fn a_cell_of_a_set_is_loaded_with_the_settings_the_set_kept() {
         gain_db: 13.0,
         ..restore
     };
+    let high = CellRestore {
+        pitch: 12.5,
+        ..restore
+    };
+    assert!(
+        rig.engine
+            .dispatch(Command::RemixCellRestore {
+                deck: A,
+                at,
+                path: path.clone(),
+                restore: high,
+            })
+            .is_err()
+    );
     assert!(
         rig.engine
             .dispatch(Command::RemixCellRestore {
@@ -959,6 +981,7 @@ fn a_cell_of_a_set_whose_file_is_gone_is_left_empty() {
             gain_db: 0.0,
             gate: false,
             reverse: false,
+            pitch: 0.0,
         },
     });
     let events = rig.engine.wait_for_loads();
@@ -1001,6 +1024,7 @@ fn a_cell_of_a_set_is_not_analysed() {
             gain_db: 2.0,
             gate: false,
             reverse: false,
+            pitch: 0.0,
         },
     });
     assert!(rig.engine.wait_for_loads().is_empty());
@@ -1034,6 +1058,7 @@ fn a_whole_set_loads_at_once_into_a_deck_that_held_samples() {
                     gain_db: -1.0,
                     gate: false,
                     reverse: false,
+                    pitch: 0.0,
                 },
             });
         }
@@ -1056,7 +1081,7 @@ fn the_commands_parse_their_parameters() {
             .iter()
             .map(|(name, value)| {
                 // Choices are text, as the command line gives them.
-                let numeric = ["slot", "cell", "db", "bpm", "level"].contains(name);
+                let numeric = ["slot", "cell", "db", "bpm", "level", "semitones"].contains(name);
                 let value = match value.parse::<f64>() {
                     Ok(number) if numeric => Value::Number(number),
                     _ => Value::Text((*value).to_owned()),
@@ -1134,6 +1159,7 @@ fn the_commands_parse_their_parameters() {
                 ("db", "-3"),
                 ("trigger", trigger),
                 ("play", play),
+                ("semitones", "-3"),
             ],
         )
     };
@@ -1145,6 +1171,7 @@ fn the_commands_parse_their_parameters() {
                 bpm: None,
                 gate: true,
                 reverse: true,
+                pitch: -3.0,
                 ..
             },
             ..

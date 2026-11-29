@@ -510,12 +510,12 @@ fn a_library_from_a_newer_version_is_refused_unchanged() {
     drop(SqliteLibrary::open(&file).unwrap());
     {
         let connection = rusqlite::Connection::open(&file).unwrap();
-        connection.pragma_update(None, "user_version", 9).unwrap();
+        connection.pragma_update(None, "user_version", 10).unwrap();
     }
     let before = std::fs::read(&file).unwrap();
     assert!(matches!(
         SqliteLibrary::open(&file),
-        Err(LibraryError::Newer { version: 9 })
+        Err(LibraryError::Newer { version: 10 })
     ));
     assert_eq!(std::fs::read(&file).unwrap(), before);
 }
@@ -557,7 +557,7 @@ fn a_library_of_the_first_version_is_brought_up_to_date_with_what_it_held() {
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap()
     };
-    assert_eq!(version(&file), 8);
+    assert_eq!(version(&file), 9);
 
     // A file of the second version keeps its preparation list and gains the favourites.
     {
@@ -571,7 +571,7 @@ fn a_library_of_the_first_version_is_brought_up_to_date_with_what_it_held() {
     let library = SqliteLibrary::open(&file).unwrap();
     assert_eq!(library.preparation().unwrap(), Some(list));
     assert!(library.favourites().unwrap().is_empty());
-    assert_eq!(version(&file), 8);
+    assert_eq!(version(&file), 9);
 
     // A file of the fourth version keeps its colours and gains what a deck learns.
     let track = library.track_at(Path::new("/a")).unwrap().unwrap().id;
@@ -585,7 +585,7 @@ fn a_library_of_the_first_version_is_brought_up_to_date_with_what_it_held() {
             .unwrap();
     }
     let mut library = SqliteLibrary::open(&file).unwrap();
-    assert_eq!(version(&file), 8);
+    assert_eq!(version(&file), 9);
     let kept = library.track_at(Path::new("/a")).unwrap().unwrap();
     assert_eq!((kept.colour, kept.key, kept.loudness), (3, None, None));
     library.set_analysis(track, Some(21), Some(-8.5)).unwrap();
@@ -974,6 +974,7 @@ fn cell(slot: usize, cell: usize, path: &str) -> RemixSetCell {
         gain_db: -3.0,
         gate: false,
         reverse: false,
+        pitch: 0.0,
     }
 }
 
@@ -985,6 +986,7 @@ fn a_remix_set_is_kept_with_its_cells_and_replaced_by_one_of_the_same_name() {
     shot.bpm = None;
     shot.gate = true;
     shot.reverse = true;
+    shot.pitch = -7.0;
     let first = library
         .save_remix_set(
             "Warm up",
@@ -1031,12 +1033,15 @@ fn a_remix_set_with_a_cell_outside_the_grid_twice_or_not_a_number_is_refused() {
     loud.gain_db = f64::NAN;
     let mut fast = cell(0, 1, "/b.wav");
     fast.bpm = Some(f64::INFINITY);
+    let mut high = cell(0, 1, "/b.wav");
+    high.pitch = f64::NAN;
     for cells in [
         vec![cell(4, 0, "/a.wav")],
         vec![cell(0, 16, "/a.wav")],
         vec![cell(0, 0, "/a.wav"), cell(0, 0, "/b.wav")],
         vec![loud],
         vec![fast],
+        vec![high],
     ] {
         assert!(matches!(
             library.save_remix_set("Set", Timestamp(1), &cells),
@@ -1072,4 +1077,26 @@ fn a_library_of_the_seventh_version_gains_remix_sets_and_keeps_its_stems() {
     assert!(library.remix_sets().unwrap().is_empty());
     library.save_remix_set("Set", Timestamp(1), &[]).unwrap();
     assert_eq!(library.remix_sets().unwrap().len(), 1);
+}
+
+#[test]
+fn a_library_of_the_eighth_version_keeps_its_remix_sets_with_cells_at_their_own_pitch() {
+    let directory = directory("upgrade-pitch");
+    let file = directory.join("library.db");
+    let set = {
+        let mut library = SqliteLibrary::open(&file).unwrap();
+        library
+            .save_remix_set("Set", Timestamp(1), &[cell(2, 7, "/samples/loop.wav")])
+            .unwrap()
+    };
+    {
+        let connection = rusqlite::Connection::open(&file).unwrap();
+        connection
+            .execute_batch("ALTER TABLE remix_cell DROP COLUMN pitch; PRAGMA user_version = 8;")
+            .unwrap();
+    }
+    let library = SqliteLibrary::open(&file).unwrap();
+    let kept = library.remix_set(set).unwrap();
+    assert_eq!(kept.cells, [cell(2, 7, "/samples/loop.wav")]);
+    assert_eq!(kept.cells[0].pitch, 0.0);
 }

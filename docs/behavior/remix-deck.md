@@ -136,7 +136,7 @@ Every action is a command:
 | --- | --- |
 | `deck.type.set` | `type` `track`, `live` or `remix`; also chosen on the Input page of the preferences |
 | `remix.cell.load` | `deck`, `slot` 1 to 4, `cell` 1 to 16, `path`: decodes the file into the cell |
-| `remix.cell.restore` | `deck`, `slot`, `cell`, `path`, `mode` `loop` or `one_shot`, `bpm` 0 (its own speed) or 20 to 400, `db` -12 to 12, `trigger` `latch` or `gate`, `play` `forward` or `reverse`: decodes a file of a saved set with the settings the set kept |
+| `remix.cell.restore` | `deck`, `slot`, `cell`, `path`, `mode` `loop` or `one_shot`, `bpm` 0 (its own speed) or 20 to 400, `db` -12 to 12, `trigger` `latch` or `gate`, `play` `forward` or `reverse`, `semitones` -12 to 12: decodes a file of a saved set with the settings the set kept |
 | `remix.cell.clear` | Empties the cell, stopping it first |
 | `remix.cell.trigger` | Starts the cell on the next boundary |
 | `remix.cell.mode.set` | `mode` `loop` or `one_shot` |
@@ -181,7 +181,8 @@ what a second save by hand under the same name does, what a set holds besides it
 a captured sample is written.
 
 Platter keeps a set in the library (`docs/decisions/0049-remix-sets.md`): its name and, for
-each cell with a sample, the file, one-shot or loop, the tempo, the gain, gate and reverse. The
+each cell with a sample, the file, one-shot or loop, the tempo, the gain, gate, reverse and the
+pitch. The
 controls of the slots and the quantize are not part of a set, so loading one leaves them where
 the DJ has them. A save under a name kept already, compared without case, replaces that set. A
 sample captured from a deck or from the loop recorder is written as a WAV file into the folder
@@ -237,7 +238,8 @@ the set loads.
   with the key lock of its slot on. `remix.cell.pitch.set` takes -12 to 12 semitones and rounds to
   the nearest whole one; the menu of the cell moves it a semitone up or down. It is kept with the
   cell and heard only while the key lock of its slot is on; off, the cell plays at the pitch of its
-  speed. A set does not keep it yet.
+  speed. A set keeps it; the key lock of the slot is not part of a set, so a cell loaded with a
+  pitch plays at the pitch of its speed until the key lock of its slot is on.
 - **The effect send starts off.** The manual gives each slot a send to the effect units and does
   not say how it starts. Platter keeps a slot out of the effects until its FX key is on, so an
   effect switched on for a track does not reach a sample by surprise; before this key existed every
