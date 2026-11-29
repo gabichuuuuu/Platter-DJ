@@ -2,6 +2,7 @@
 //! worker thread. Behaviour note: `docs/behavior/remix-deck.md`; the choices:
 //! `docs/decisions/0042-remix-deck.md`.
 
+use std::io::{BufWriter, ErrorKind};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -11,12 +12,16 @@ use platter_decode::{decode_file, probe_file};
 use crate::analyser::{Analyser, TrackAnalysis};
 use crate::control::TrackInfo;
 use crate::rt::{CELLS, CellId, CellMode, CellSettings, MAX_SAMPLE_SECONDS, SLOTS, TrackAudio};
+use crate::wav::WavWriter;
 
 /// A cell that holds a sample, as the snapshot shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CellInfo {
     /// The title of the file, or its name without the extension.
     pub name: Arc<str>,
+    /// The file of the sample: the one loaded, or the one a capture was written to. None for a
+    /// capture while no folder of samples is set.
+    pub path: Option<Arc<Path>>,
     pub mode: CellMode,
     /// The tempo the cell plays at the tempo of the clock from; none plays at its own speed.
     pub bpm: Option<Bpm>,
@@ -27,7 +32,27 @@ pub struct CellInfo {
     pub reverse: bool,
 }
 
+/// How a cell of a saved set plays, given back to it when the set is loaded:
+/// `docs/behavior/remix-deck.md`, *Remix sets*.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CellRestore {
+    pub mode: CellMode,
+    pub bpm: Option<Bpm>,
+    pub gain_db: f64,
+    pub gate: bool,
+    pub reverse: bool,
+}
+
 impl CellInfo {
+    /// Takes the settings a set kept in place of those the decode gave.
+    pub(crate) fn restore(&mut self, restore: CellRestore) {
+        self.mode = restore.mode;
+        self.bpm = restore.bpm;
+        self.gain_db = restore.gain_db;
+        self.gate = restore.gate;
+        self.reverse = restore.reverse;
+    }
+
     pub(crate) fn settings(&self) -> CellSettings {
         CellSettings {
             mode: self.mode,
@@ -109,6 +134,7 @@ pub(crate) fn capture_sample(
     start: f64,
     seconds: f64,
     bpm: Option<Bpm>,
+    folder: Option<&Path>,
 ) -> Result<DecodedSample, String> {
     if !seconds.is_finite() || seconds > MAX_SAMPLE_SECONDS || !start.is_finite() {
         return Err(format!(
@@ -139,10 +165,12 @@ pub(crate) fn capture_sample(
         })
         .unwrap_or_default();
     let seconds = (last - first) as f64 / rate.as_f64();
+    let path = write_capture(folder, &name, rate, samples)?;
     Ok(DecodedSample {
         audio: TrackAudio::new(rate, samples.to_vec()),
         info: CellInfo {
             name: name.into(),
+            path,
             mode: CellMode::Loop,
             bpm,
             gain_db: 0.0,
@@ -159,15 +187,18 @@ pub(crate) fn loop_sample(
     rate: SampleRate,
     samples: Vec<f32>,
     bpm: f64,
+    folder: Option<&Path>,
 ) -> Result<DecodedSample, String> {
     if samples.len() < 4 {
         return Err("the loop recorder holds no loop".to_owned());
     }
     let seconds = (samples.len() / 2) as f64 / rate.as_f64();
+    let path = write_capture(folder, LOOP_RECORDER_NAME, rate, &samples)?;
     Ok(DecodedSample {
         audio: TrackAudio::new(rate, samples),
         info: CellInfo {
             name: LOOP_RECORDER_NAME.into(),
+            path,
             mode: CellMode::Loop,
             bpm: Bpm::new(bpm).ok(),
             gain_db: 0.0,
@@ -181,6 +212,58 @@ pub(crate) fn loop_sample(
 /// The name of a cell captured from the loop recorder. In English in both languages for now,
 /// as the engine has no texts of its own.
 pub const LOOP_RECORDER_NAME: &str = "Loop recorder";
+
+/// Numbers tried for the file of one capture before the folder counts as full.
+const MAX_SAMPLE_FILES: usize = 10_000;
+/// Characters of the name of a sample kept in the name of its file.
+const MAX_FILE_NAME_CHARS: usize = 60;
+
+/// Writes a captured sample into `folder` as a WAV file of float samples, named after the
+/// sample with the first number no file of the folder has: `docs/decisions/0049-remix-sets.md`.
+/// Without a folder nothing is written and the cell has no file.
+pub(crate) fn write_capture(
+    folder: Option<&Path>,
+    name: &str,
+    rate: SampleRate,
+    samples: &[f32],
+) -> Result<Option<Arc<Path>>, String> {
+    let Some(folder) = folder else {
+        return Ok(None);
+    };
+    let failed = |error: std::io::Error| format!("the sample could not be written: {error}");
+    std::fs::create_dir_all(folder).map_err(failed)?;
+    let kept: String = name
+        .chars()
+        .filter(|character| character.is_alphanumeric() || matches!(character, ' ' | '-' | '_'))
+        .take(MAX_FILE_NAME_CHARS)
+        .collect();
+    let stem = match kept.trim() {
+        "" => "Sample",
+        stem => stem,
+    };
+    for number in 1..=MAX_SAMPLE_FILES {
+        let path = folder.join(format!("{stem} {number}.wav"));
+        let file = match std::fs::File::create_new(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(failed(error)),
+        };
+        let written = WavWriter::new(BufWriter::new(file), rate, 2)
+            .and_then(|mut wav| wav.write(samples).map(|()| wav))
+            .and_then(WavWriter::finish);
+        return match written {
+            Ok(_) => Ok(Some(path.into())),
+            Err(error) => {
+                // Half a file is no sample; what removing it fails at is the same disk.
+                let _ = std::fs::remove_file(&path);
+                Err(failed(error))
+            }
+        };
+    }
+    Err(format!(
+        "the folder of samples has {MAX_SAMPLE_FILES} samples named {stem}"
+    ))
+}
 
 /// Decodes `path` for a cell, on the worker that loads it. The length the file declares is
 /// checked before it is decoded, and the decoded length after. With `autogain` the cell gets
@@ -234,6 +317,7 @@ pub(crate) fn decode_sample(
         audio: TrackAudio::new(rate, stereo),
         info: CellInfo {
             name,
+            path: Some(path.into()),
             mode: CellMode::default(),
             bpm,
             gain_db,

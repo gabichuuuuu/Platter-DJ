@@ -37,7 +37,8 @@ use crate::effects::{EffectControls, FxUnit, UnitControls, index_of};
 use crate::peaks::WaveformPeaks;
 use crate::recorder::{MIN_SPLIT_BYTES, Recorder, RecorderSnapshot, RecordingNames, SPLIT_BYTES};
 use crate::remix::{
-    DecodedSample, RemixControl, RemixSnapshot, capture_sample, decode_sample, loop_sample,
+    CellRestore, DecodedSample, RemixControl, RemixSnapshot, capture_sample, decode_sample,
+    loop_sample,
 };
 use crate::rt::{
     self, COMMAND_CAPACITY, CROSSFADER_SIDES, CellId, CellSettings, ControlEnds, CueEdit, DeckKind,
@@ -689,6 +690,8 @@ pub struct Engine {
     remix_one_shot_unquantized: bool,
     /// A sample loaded into a cell gets the gain of autogain.
     remix_autogain: bool,
+    /// Where a captured sample is written, so a set can name its file.
+    samples_folder: Option<PathBuf>,
     /// Where each playing deck was at the last poll, to see a fade-out cue being crossed.
     marker_positions: [Option<f64>; DeckId::COUNT],
     clock_tap: TapTempo,
@@ -824,6 +827,12 @@ impl Engine {
         self.stem_recall = Some(recall);
     }
 
+    /// Sets the folder a captured sample is written to, so a remix set can name its file:
+    /// `docs/decisions/0049-remix-sets.md`. Without one a capture has no file.
+    pub fn set_samples_folder(&mut self, folder: Option<PathBuf>) {
+        self.samples_folder = folder;
+    }
+
     /// Sets where each recording goes and how it is named. Without it `recorder.toggle` is
     /// refused.
     pub fn set_recording_names(&mut self, names: RecordingNames) {
@@ -898,6 +907,7 @@ impl Engine {
             fade_markers: false,
             remix_one_shot_unquantized: false,
             remix_autogain: false,
+            samples_folder: None,
             marker_positions: [None; DeckId::COUNT],
             clock_tap: TapTempo::default(),
             crossfading: false,
@@ -1024,6 +1034,7 @@ impl Engine {
         engine.fade_markers = previous.fade_markers;
         engine.remix_one_shot_unquantized = previous.remix_one_shot_unquantized;
         engine.remix_autogain = previous.remix_autogain;
+        engine.samples_folder = previous.samples_folder.clone();
         // A fresh queue has room for all of it: see `docs/decisions/0033-effect-chain.md`.
         let _ = engine.replay_effects(&previous.effects);
         (engine, processor)
@@ -1643,6 +1654,7 @@ impl Engine {
             | Command::FxPatternDecaySet { .. }
             | Command::FxPatternDuckSet { .. }) => self.dispatch_pattern(pattern)?,
             remix @ (Command::RemixCellLoad { .. }
+            | Command::RemixCellRestore { .. }
             | Command::RemixCellClear { .. }
             | Command::RemixCellTrigger { .. }
             | Command::RemixCellRelease { .. }
@@ -1826,7 +1838,18 @@ impl Engine {
     /// Applies a command of a remix deck: `docs/behavior/remix-deck.md`.
     fn dispatch_remix(&mut self, command: Command) -> Result<(), EngineError> {
         match command {
-            Command::RemixCellLoad { deck, at, path } => self.start_remix_load(deck, at, path)?,
+            Command::RemixCellLoad { deck, at, path } => {
+                self.start_remix_load(deck, at, path, None)?;
+            }
+            Command::RemixCellRestore {
+                deck,
+                at,
+                path,
+                restore,
+            } => {
+                ValueError::check("db", restore.gain_db, -MAX_CELL_GAIN_DB, MAX_CELL_GAIN_DB)?;
+                self.start_remix_load(deck, at, path, Some(restore))?;
+            }
             Command::RemixCellClear { deck, at } => {
                 let control = &mut self.decks[deck.index()].remix;
                 // A decode still running for the cell is forgotten.
@@ -1979,10 +2002,12 @@ impl Engine {
         control.generations[at.slot][at.cell] += 1;
         let generation = control.generations[at.slot][at.cell];
         let reports = self.load_reports.clone();
+        let folder = self.samples_folder.clone();
         std::thread::Builder::new()
             .name("platter-capture".to_owned())
             .spawn(move || {
-                let result = capture_sample(&audio, &info, start, seconds, bpm).map(Box::new);
+                let result = capture_sample(&audio, &info, start, seconds, bpm, folder.as_deref())
+                    .map(Box::new);
                 // The engine may be gone by now; then nobody waits for the result.
                 let _ = reports.send(LoadResult::Remix {
                     deck,
@@ -2028,14 +2053,41 @@ impl Engine {
             whole,
             bpm,
         } = copy;
-        let result = if whole {
-            loop_sample(self.rate, samples, bpm)
-        } else {
-            Err("the loop recorder holds no loop, or it changed while it was copied".to_owned())
-        };
         // The copy is finished like a load, which counts it out.
         self.loads_running += 1;
-        if let Some(event) = self.finish_remix(deck, at, generation, result.map(Box::new)) {
+        if !whole {
+            let refused = Err(
+                "the loop recorder holds no loop, or it changed while it was copied".to_owned(),
+            );
+            if let Some(event) = self.finish_remix(deck, at, generation, refused) {
+                self.later_events.push(event);
+            }
+            return;
+        }
+        // Writing the file takes the disk, so the sample is made on a worker.
+        let reports = self.load_reports.clone();
+        let folder = self.samples_folder.clone();
+        let rate = self.rate;
+        let spawned = std::thread::Builder::new()
+            .name("platter-capture".to_owned())
+            .spawn(move || {
+                let result = loop_sample(rate, samples, bpm, folder.as_deref()).map(Box::new);
+                // The engine may be gone by now; then nobody waits for the result.
+                let _ = reports.send(LoadResult::Remix {
+                    deck,
+                    at,
+                    generation,
+                    result,
+                });
+            });
+        if let Err(error) = spawned
+            && let Some(event) = self.finish_remix(
+                deck,
+                at,
+                generation,
+                Err(EngineError::Worker(error).to_string()),
+            )
+        {
             self.later_events.push(event);
         }
     }
@@ -2046,6 +2098,7 @@ impl Engine {
         deck: DeckId,
         at: CellId,
         path: PathBuf,
+        restore: Option<CellRestore>,
     ) -> Result<(), EngineError> {
         let control = &mut self.decks[deck.index()].remix;
         control.generations[at.slot][at.cell] += 1;
@@ -2059,7 +2112,12 @@ impl Engine {
             .spawn(move || {
                 let memory = recall.as_ref().and_then(|recall| recall(&path));
                 let result =
-                    decode_sample(&path, memory, analyser.as_ref(), autogain).map(Box::new);
+                    decode_sample(&path, memory, analyser.as_ref(), autogain).map(|mut sample| {
+                        if let Some(restore) = restore {
+                            sample.info.restore(restore);
+                        }
+                        Box::new(sample)
+                    });
                 // The engine may be gone by now; then nobody waits for the result.
                 let _ = reports.send(LoadResult::Remix {
                     deck,

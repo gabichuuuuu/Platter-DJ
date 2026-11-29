@@ -61,7 +61,11 @@ A sample with no file:
 under the same name in another case replaces it and keeps its identifier, the list is sorted by
 name, deleting a set twice reports the second time, cells outside the grid, twice, or with a
 gain or a tempo that is not a number are refused, and a file of version 7 gains the tables and
-keeps its stems.
+keeps its stems. `cargo test -p platter-engine --test remix_deck --test loop_recorder`: a cell
+restored from a set takes its mode, tempo, gain, gate and reverse and names its file, a plain
+load names its file too, a gain above 12 dB is refused, and two captures of the loop recorder are
+written as `Loop recorder 1.wav` and `Loop recorder 2.wav`, the first decoding to the length of
+the loop.
 
 ## Known limits
 

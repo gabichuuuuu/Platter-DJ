@@ -134,6 +134,7 @@ Every action is a command:
 | --- | --- |
 | `deck.type.set` | `type` `track`, `live` or `remix`; also chosen on the Input page of the preferences |
 | `remix.cell.load` | `deck`, `slot` 1 to 4, `cell` 1 to 16, `path`: decodes the file into the cell |
+| `remix.cell.restore` | `deck`, `slot`, `cell`, `path`, `mode` `loop` or `one_shot`, `bpm` 0 (its own speed) or 20 to 400, `db` -12 to 12, `trigger` `latch` or `gate`, `play` `forward` or `reverse`: decodes a file of a saved set with the settings the set kept |
 | `remix.cell.clear` | Empties the cell, stopping it first |
 | `remix.cell.trigger` | Starts the cell on the next boundary |
 | `remix.cell.mode.set` | `mode` `loop` or `one_shot` |
@@ -176,8 +177,12 @@ Platter keeps a set in the library (`docs/decisions/0049-remix-sets.md`): its na
 each cell with a sample, the file, one-shot or loop, the tempo, the gain, gate and reverse. The
 controls of the slots and the quantize are not part of a set, so loading one leaves them where
 the DJ has them. A save under a name kept already, compared without case, replaces that set. A
-sample captured from a deck or from the loop recorder will be written as a WAV file into the
-folder `Samples` beside the library when it is captured.
+sample captured from a deck or from the loop recorder is written as a WAV file into the folder
+`Samples` beside the library when it is captured, named after the sample with the first number
+free (*Loop recorder 1.wav*); the snapshot gives each cell its file. A capture that cannot be
+written fails with the error, as one that cannot be read does, rather than leave a cell no set
+can keep. `remix.cell.restore` loads a cell of a set with the settings the set kept, in place
+of those the decode would give.
 
 - **Not yet:** saving the grid of a deck as a set and loading a set into a deck, the samples of
   a set as samples of the collection, renaming the set in the header, export and import, and
