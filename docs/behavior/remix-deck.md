@@ -167,6 +167,8 @@ Every action is a command:
 | `remix.set.save` | `deck`, `name` of 1 to 200 characters: keeps the cells with a file as that set |
 | `remix.set.load` | `deck`, `set`: the identifier of a set of the library |
 | `remix.set.delete` | `set`: deletes the set from the library; the files of its samples stay |
+| `remix.set.export` | `set`, `path`: writes the set as a folder of its samples and a manifest inside the folder `path` |
+| `remix.set.import` | `path`: keeps the set written as files in the folder `path` |
 | `browser.remix_sets.toggle` | Shows the sets under *Remix sets* in the tree of the browser, or hides them |
 
 The snapshot holds, for each deck, the name, mode, tempo, gain, trigger mode and direction of each
@@ -217,6 +219,16 @@ The menu of a set, with the right button or Shift+F10, loads it into each deck o
 whose header named it goes back to *Remix deck*. The manual drags a set onto a deck; Platter loads
 it from its menu, and a set cannot be dragged yet.
 
+The menu of a set also exports it into the folder the explorer shows, *Export to Sets*
+(`remix.set.export`), and the menu of the heading imports the set of that folder, *Import a remix
+set from Peak tools* (`remix.set.import`); the status line of the browser says how many cells went
+and how many were left out. An export is a new folder named after the set, with a copy of each
+sample and the manifest `remix-set.toml`; an import keeps the set under its name, or the first free
+one after it, its cells naming the files in that folder. The manual exports a set and does not say
+what the export holds or how it is read back; the folder and its manifest are Platter's
+(`docs/decisions/0051-remix-set-files.md`), and the import is Platter's too, since an export no
+Platter can read would be of no use.
+
 With **auto-save** on, the set a deck saved or loaded last, during this run, is saved again under
 its name whenever what it would keep changes: a sample loaded into a cell or taken out, a mode, a
 tempo, a gain, gate, reverse or a pitch. The save waits until the cells have stayed as they are
@@ -229,8 +241,8 @@ whose file could not be read when the set was loaded is empty on the deck, and t
 saves the set without it. With auto-save off the manual drops the changes; in
 Platter they stay on the deck, as the DJ left them, until a save by hand.
 
-- **Not yet:** the samples of a set as samples of the collection, dragging a set onto a deck,
-  and export and import.
+- **Not yet:** the samples of a set as samples of the collection, and dragging a set onto a
+  deck.
 
 ## Differences
 

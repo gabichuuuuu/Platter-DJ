@@ -2109,10 +2109,52 @@ fn a_remix_set_saved_through_the_browser_is_listed_and_read_back_for_a_deck() {
     assert_eq!(set.cells, [cell]);
     assert!(browser.take_loaded_set().is_none());
 
+    // Exported as a folder and imported back, it is kept beside itself under a free name, its
+    // sample the copy in that folder.
+    let exports = root.join("exports");
+    std::fs::create_dir_all(&exports).unwrap();
+    change(
+        &mut browser,
+        AppCommand::RemixSetExport {
+            set: listed[0].id,
+            path: exports.clone(),
+        },
+    );
+    assert_eq!(
+        collection(&browser).exchanged,
+        Some(PlaylistFileOutcome::SetExported {
+            folder: "Peak tools".to_owned(),
+            cells: 1,
+            skipped: 0,
+        })
+    );
+    change(
+        &mut browser,
+        AppCommand::RemixSetImport {
+            path: exports.join("Peak tools"),
+        },
+    );
+    assert_eq!(
+        collection(&browser).exchanged,
+        Some(PlaylistFileOutcome::SetImported {
+            name: "Peak tools (2)".to_owned(),
+            cells: 1,
+            skipped: 0,
+        })
+    );
+    let names = |browser: &FileBrowser| {
+        collection(browser)
+            .remix_sets
+            .iter()
+            .map(|set| set.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&browser), ["Peak tools", "Peak tools (2)"]);
+
     // Deleted from its menu in the tree, the set leaves the list.
     change(
         &mut browser,
         AppCommand::RemixSetDelete { set: listed[0].id },
     );
-    assert!(collection(&browser).remix_sets.is_empty());
+    assert_eq!(names(&browser), ["Peak tools (2)"]);
 }

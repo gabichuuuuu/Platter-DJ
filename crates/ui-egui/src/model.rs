@@ -425,6 +425,18 @@ pub enum PlaylistFileOutcome {
         tracks: usize,
         skipped: usize,
     },
+    /// A remix set written as a folder: its name, the cells written and those left out.
+    SetExported {
+        folder: String,
+        cells: usize,
+        skipped: usize,
+    },
+    /// A remix set read from a folder, under the name it was kept as.
+    SetImported {
+        name: String,
+        cells: usize,
+        skipped: usize,
+    },
     Failed,
 }
 

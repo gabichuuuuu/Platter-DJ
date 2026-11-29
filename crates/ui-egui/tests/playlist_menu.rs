@@ -1254,7 +1254,7 @@ fn a_remix_set_of_the_tree_loads_into_a_deck_and_is_deleted_after_a_question() {
     let opened = stage.click(row, PointerButton::Secondary);
     assert!(app(&opened).is_empty(), "{opened:?}");
     assert!(stage.menu_open());
-    // One item for each deck of the layout, then the delete.
+    // One item for each deck of the layout, then the export and the delete.
     let loads = stage.controls("remix.set.load")[before..].to_vec();
     assert_eq!(loads.len(), 4);
     assert_eq!(
@@ -1265,8 +1265,19 @@ fn a_remix_set_of_the_tree_loads_into_a_deck_and_is_deleted_after_a_question() {
         }]
     );
 
+    // Then the export into the folder the explorer shows.
     stage.click(row, PointerButton::Secondary);
-    for _ in 0..4 {
+    let export = stage.control("remix.set.export").unwrap();
+    assert_eq!(
+        app(&stage.click(export, PointerButton::Primary)),
+        [AppCommand::RemixSetExport {
+            set: RemixSetId::new(1),
+            path: std::path::PathBuf::from("Home/Music/Sets"),
+        }]
+    );
+
+    stage.click(row, PointerButton::Secondary);
+    for _ in 0..5 {
         stage.key(Key::ArrowDown, Modifiers::NONE);
     }
     let asked = stage.key(Key::Enter, Modifiers::NONE);

@@ -543,6 +543,10 @@ impl FileBrowser {
         match command {
             AppCommand::RemixSetLoad { deck, set } => collection.load_remix_set(*deck, *set),
             AppCommand::RemixSetDelete { set } => collection.delete_remix_set(*set),
+            AppCommand::RemixSetExport { set, path } => {
+                collection.export_remix_set(*set, path.clone());
+            }
+            AppCommand::RemixSetImport { path } => collection.import_remix_set(path.clone()),
             _ => {}
         }
     }
@@ -1048,9 +1052,10 @@ impl FileBrowser {
                     collection.stop_import();
                 }
             }
-            AppCommand::RemixSetLoad { .. } | AppCommand::RemixSetDelete { .. } => {
-                self.remix_set(command);
-            }
+            AppCommand::RemixSetLoad { .. }
+            | AppCommand::RemixSetDelete { .. }
+            | AppCommand::RemixSetExport { .. }
+            | AppCommand::RemixSetImport { .. } => self.remix_set(command),
             AppCommand::BrowserPlaylistCreate { folder, item, name } => {
                 if let Some(collection) = &mut self.collection {
                     let kind = match item {

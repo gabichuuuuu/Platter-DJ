@@ -329,6 +329,11 @@ fn states() -> Vec<State> {
         target: MenuTarget::RemixSet(RemixSetId::new(1)),
         at: egui::pos2(120.0, 660.0),
     });
+    let mut sets_menu = state("remix-sets-menu", sample::two_deck_remix(), None);
+    sets_menu.menu = Some(BrowserMenu {
+        target: MenuTarget::RemixSets,
+        at: egui::pos2(120.0, 660.0),
+    });
     let mut confirm_set = state("confirm-remix-set", sample::two_deck_remix(), None);
     confirm_set.menu = Some(BrowserMenu {
         target: MenuTarget::ConfirmRemixSetDelete(RemixSetId::new(1)),
@@ -424,6 +429,7 @@ fn states() -> Vec<State> {
         remix_naming,
         sets,
         set_menu,
+        sets_menu,
         confirm_set,
         live,
         two_deck_live,

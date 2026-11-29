@@ -798,6 +798,15 @@ pub enum AppCommand {
     RemixSetDelete {
         set: RemixSetId,
     },
+    /// Writes a remix set as a folder of files, its samples and a manifest, inside a folder.
+    RemixSetExport {
+        set: RemixSetId,
+        path: PathBuf,
+    },
+    /// Keeps the remix set written as files in a folder.
+    RemixSetImport {
+        path: PathBuf,
+    },
     /// Swaps remaining and elapsed time as the large reading of a deck.
     DeckTimeDisplayToggle {
         deck: DeckId,
@@ -2183,6 +2192,16 @@ pub const APP_SPECS: &[CommandSpec] = &[
         params: &[number("set", 1.0, MAX_NODE_ID)],
     },
     CommandSpec {
+        id: "remix.set.export",
+        label: "Export a remix set to a folder",
+        params: &[number("set", 1.0, MAX_NODE_ID), PATH],
+    },
+    CommandSpec {
+        id: "remix.set.import",
+        label: "Import a remix set from a folder",
+        params: &[PATH],
+    },
+    CommandSpec {
         id: "deck.time_display.toggle",
         label: "Swap remaining and elapsed time",
         params: &[DECK],
@@ -2803,6 +2822,13 @@ impl AppCommand {
             "remix.set.delete" => Self::RemixSetDelete {
                 set: RemixSetId::new(read.integer("set")?),
             },
+            "remix.set.export" => Self::RemixSetExport {
+                set: RemixSetId::new(read.integer("set")?),
+                path: PathBuf::from(read.text("path")?),
+            },
+            "remix.set.import" => Self::RemixSetImport {
+                path: PathBuf::from(read.text("path")?),
+            },
             "deck.time_display.toggle" => Self::DeckTimeDisplayToggle { deck: read.deck()? },
             "deck.notice.dismiss" => Self::DeckNoticeDismiss { deck: read.deck()? },
             "deck.page.set" => Self::DeckPageSet {
@@ -2974,6 +3000,8 @@ impl AppCommand {
             Self::RemixSetSave { .. } => "remix.set.save",
             Self::RemixSetLoad { .. } => "remix.set.load",
             Self::RemixSetDelete { .. } => "remix.set.delete",
+            Self::RemixSetExport { .. } => "remix.set.export",
+            Self::RemixSetImport { .. } => "remix.set.import",
             Self::DeckTimeDisplayToggle { .. } => "deck.time_display.toggle",
             Self::DeckNoticeDismiss { .. } => "deck.notice.dismiss",
             Self::DeckPageSet { .. } => "deck.page.set",
