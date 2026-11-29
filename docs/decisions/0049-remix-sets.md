@@ -75,8 +75,8 @@ through the browser is listed and read back for the deck that asked.
 
 ## Known limits
 
-- The samples of a set as samples of the collection are not done yet. The tree of the browser
-  lists the sets, a set dragged onto a deck loads into it, and their menu loads one into a
+- The tree of the browser lists the sets, a set dragged onto a deck loads into it, saving one takes
+  its files into the collection, listed under *Samples* (`docs/behavior/remix-deck.md`, *Samples*), and their menu loads one into a
   deck, deletes it or exports it as a folder (ADR 0051), which the heading imports back; the preference of auto-save saves the set of a
   deck again a second after its cells last changed (`apps/platter/src/remix_sets.rs`).
 - A file a set names that was moved or deleted is found missing only when the set is loaded.

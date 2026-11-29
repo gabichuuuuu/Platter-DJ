@@ -1131,3 +1131,41 @@ fn a_library_of_the_ninth_version_keeps_its_remix_sets_with_cells_on_their_own_g
     assert_eq!(kept.cells, [lowered]);
     assert_eq!(kept.cells[0].grid_ms, 0.0);
 }
+
+/// `docs/behavior/remix-deck.md`, *Samples*: the samples are the files a set keeps and the
+/// tracks shorter than ten seconds; a set deleted takes its files out of the list, and a file
+/// no track names is not listed.
+#[test]
+fn the_samples_are_the_files_of_the_sets_and_the_short_tracks() {
+    let mut library = library("samples");
+    let timed = |library: &mut SqliteLibrary, path: &str, title: &str, seconds: f64| {
+        let tags = TrackTags {
+            seconds: Some(seconds),
+            ..tags(title, "X")
+        };
+        library
+            .import(Path::new(path), &tags, Timestamp(1))
+            .unwrap();
+    };
+    timed(&mut library, "/music/long.mp3", "Long", 300.0);
+    timed(&mut library, "/samples/loop.wav", "Loop", 30.0);
+    timed(&mut library, "/samples/hit.wav", "Hit", 0.5);
+    timed(&mut library, "/music/ten.wav", "Ten", 10.0);
+    add(&mut library, "/music/unknown.mp3", "Unknown", "X");
+    let set = library
+        .save_remix_set(
+            "Set",
+            Timestamp(2),
+            &[cell(0, 0, "/samples/loop.wav"), cell(0, 1, "/gone.wav")],
+        )
+        .unwrap();
+    let samples = Query {
+        source: Source::Samples,
+        column: Column::Title,
+        ..Query::default()
+    };
+    assert_eq!(titles(&library, &samples), ["Hit", "Loop"]);
+    assert_eq!(library.search(&samples).unwrap().total, 2);
+    library.delete_remix_set(set).unwrap();
+    assert_eq!(titles(&library, &samples), ["Hit"]);
+}

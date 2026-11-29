@@ -480,6 +480,8 @@ pub struct CollectionView {
     pub matched: Option<usize>,
     /// The list shows the whole collection.
     pub current: bool,
+    /// The list shows the samples of the collection.
+    pub samples: bool,
     /// The playlist the list shows, if it shows one.
     pub playlist: Option<NodeId>,
     /// The session whose history the list shows, if it shows one.

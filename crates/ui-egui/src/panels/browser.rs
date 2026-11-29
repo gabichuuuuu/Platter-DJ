@@ -1823,7 +1823,26 @@ fn library_rows<'a>(
                 .map(|row| LibraryRow::Node(Box::new(remix_set_node(row)))),
         );
     }
+    rows.push(LibraryRow::Node(Box::new(samples_node(cx, collection))));
     rows
+}
+
+/// *Samples*: the files the remix sets keep and the short tracks, which drag onto a cell.
+fn samples_node<'a>(cx: &Cx<'a>, collection: &CollectionView) -> Node<'a> {
+    Node {
+        id: id("tree-samples"),
+        glyph: Glyph::FileAudio,
+        name: cx.texts.get("browser.samples"),
+        depth: 0,
+        count: None,
+        current: collection.samples,
+        action: Some(AppCommand::BrowserNodeSelect {
+            node: BrowserNode::Samples,
+        }),
+        menu: None,
+        takes: None,
+        open: None,
+    }
 }
 
 /// *Remix sets*, with a chevron while the library keeps one.

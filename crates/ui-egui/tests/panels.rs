@@ -3200,3 +3200,31 @@ fn a_remix_deck_saves_its_set_under_a_name_and_loads_one_of_the_library() {
         })]
     );
 }
+
+/// `docs/behavior/remix-deck.md`, *Samples*: a row of the list dragged onto a cell loads into
+/// it, and the drop of a remix set the deck also takes leaves the row alone.
+#[test]
+fn a_row_of_the_list_dragged_onto_a_cell_loads_into_it() {
+    let state = state_named("remix-deck");
+    let mut stage = Stage::new(&state);
+    let list = stage
+        .controls()
+        .into_iter()
+        .find(|control| control.command == "browser.select")
+        .unwrap();
+    let second = list.rect.left_top() + egui::vec2(200.0, 27.0 * 1.5);
+    let target = remix_cells(&stage)[0].rect.center();
+    stage.pointer(second, None);
+    let mut actions = stage.pointer(second, Some(true));
+    actions.extend(stage.pointer(target, None));
+    actions.extend(stage.pointer(target, None));
+    actions.extend(stage.pointer(target, Some(false)));
+    let expected = state.scene.view().browser.rows[1].path.clone();
+    assert!(
+        actions.iter().any(|action| matches!(
+            action,
+            Action::Engine(Command::RemixCellLoad { deck: DeckId::D, path, .. }) if *path == expected
+        )),
+        "expected {expected:?} in a cell of deck D, got {actions:?}"
+    );
+}

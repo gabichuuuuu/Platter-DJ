@@ -243,7 +243,24 @@ whose file could not be read when the set was loaded is empty on the deck, and t
 saves the set without it. With auto-save off the manual drops the changes; in
 Platter they stay on the deck, as the DJ left them, until a save by hand.
 
-- **Not yet:** the samples of a set as samples of the collection.
+### Samples
+
+The manual, *Advanced Usage Tutorials*, *Creating Remix Sets* (read again 29 Nov 2026), keeps each
+sample of a saved set in the collection as well, under *All Samples*, a folder of the collection
+beside *All Remix Sets*, where the tracks shorter than ten seconds are counted as samples too; a
+sample dragged from that list onto a cell loads into it, replacing what the cell held. It does not
+say whether the samples are also among the tracks of the collection, nor what happens to them when
+a set is deleted.
+
+Saving a set, by hand, by auto-save or by importing one, takes the files it names into the
+collection, as an import of a file does: a file already there is left as it is, so a set saved
+again adds nothing twice, and a file that is gone or holds no music is left out of the collection
+and stays in the set. *Samples* (`browser.node.select` with `samples`), the last node of the tree,
+lists the tracks of the collection that a kept set names, or that are shorter than ten seconds,
+with the search and the sorting of any list; a row dragged onto a cell loads into it, as a file
+of the explorer does. The samples stay among the tracks of the collection, since the manual does
+not take them out. Deleting a set leaves its files in the collection; they leave *Samples* unless
+another set names them or they are short.
 
 ## Differences
 
@@ -321,6 +338,13 @@ Platter they stay on the deck, as the DJ left them, until a save by hand.
   them. Saving an edited set by itself is the preference of auto-save, under *Sets*.
 
 ## Edge cases
+
+- The same file in two sets is one track of the collection and one row of *Samples*; deleting one
+  of the sets keeps it listed.
+- A file that was a track of the collection before a set named it stays the track it was, with its
+  tags, grid and play count.
+- A capture written into `Samples` is taken into the collection when a set that holds it is saved,
+  not when it is captured.
 
 - Triggering an empty cell does nothing; the slot keeps playing what it played.
 - A filter position outside -1 to 1, or not a number, is refused and the slot keeps the one it
