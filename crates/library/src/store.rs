@@ -12,13 +12,14 @@ use crate::text::{contains, fold, positive, tag};
 use crate::{
     CheckReport, Column, Entry, EntryId, Hit, Library, LibraryError, MAX_COLOUR, MAX_KEY,
     MAX_NAME_CHARS, MAX_PAGE, MAX_RATING, MAX_RULES, Node, NodeId, NodeKind, Page, Played, Query,
-    Rule, Session, SessionId, Source, StemPaths, Timestamp, Track, TrackId, TrackTags,
+    REMIX_CELLS, REMIX_SLOTS, RemixSet, RemixSetCell, RemixSetId, RemixSetSummary, Rule, Session,
+    SessionId, Source, StemPaths, Timestamp, Track, TrackId, TrackTags,
 };
 
 /// Marks the file as a library of Platter: "PLTR".
 const APPLICATION_ID: i64 = 0x504C_5452;
 /// The version of the tables this code writes. A file at a higher one is refused.
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 /// How long a call waits for a file another program is writing.
 const BUSY_WAIT: Duration = Duration::from_secs(2);
 
@@ -67,8 +68,8 @@ CREATE INDEX played_session ON played(session);
 
 /// What each version adds to the one before, from version 2 on: the preparation list, the
 /// favourites, the colour, rating and comment of a track, what a deck learned of it, the rules
-/// of the smart playlists, then the stems of a track.
-const UPGRADES: [&str; 6] = [
+/// of the smart playlists, the stems of a track, then the remix sets.
+const UPGRADES: [&str; 7] = [
     "
 CREATE TABLE preparation (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -108,6 +109,26 @@ CREATE TABLE stem (
     part INTEGER NOT NULL,
     path TEXT NOT NULL,
     PRIMARY KEY (track, part)
+);
+",
+    "
+CREATE TABLE remix_set (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    folded TEXT NOT NULL UNIQUE,
+    saved INTEGER NOT NULL
+);
+CREATE TABLE remix_cell (
+    remix_set INTEGER NOT NULL REFERENCES remix_set(id) ON DELETE CASCADE,
+    slot INTEGER NOT NULL,
+    cell INTEGER NOT NULL,
+    path TEXT NOT NULL,
+    one_shot INTEGER NOT NULL,
+    bpm REAL,
+    gain REAL NOT NULL,
+    gate INTEGER NOT NULL,
+    reverse INTEGER NOT NULL,
+    PRIMARY KEY (remix_set, slot, cell)
 );
 ",
 ];
@@ -674,6 +695,158 @@ impl Library for SqliteLibrary {
             )?;
         }
         transaction.commit()?;
+        Ok(())
+    }
+
+    fn save_remix_set(
+        &mut self,
+        name: &str,
+        at: Timestamp,
+        cells: &[RemixSetCell],
+    ) -> Result<RemixSetId, LibraryError> {
+        valid_name(name)?;
+        let mut taken = [[false; REMIX_CELLS]; REMIX_SLOTS];
+        let mut texts = Vec::with_capacity(cells.len());
+        for each in cells {
+            let place = taken
+                .get_mut(each.slot)
+                .and_then(|slot| slot.get_mut(each.cell))
+                .ok_or(LibraryError::InvalidCell)?;
+            let numbers = each.gain_db.is_finite() && each.bpm.is_none_or(f64::is_finite);
+            if *place || !numbers {
+                return Err(LibraryError::InvalidCell);
+            }
+            *place = true;
+            texts.push(text_of(&each.path)?);
+        }
+        let transaction = self.connection.transaction()?;
+        let folded = fold(name);
+        let kept: Option<i64> = transaction
+            .query_row(
+                "SELECT id FROM remix_set WHERE folded = ?1",
+                [&folded],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let id = match kept {
+            Some(id) => {
+                transaction.execute(
+                    "UPDATE remix_set SET name = ?1, saved = ?2 WHERE id = ?3",
+                    params![name, at.0, id],
+                )?;
+                transaction.execute("DELETE FROM remix_cell WHERE remix_set = ?1", [id])?;
+                id
+            }
+            None => {
+                transaction.execute(
+                    "INSERT INTO remix_set (name, folded, saved) VALUES (?1, ?2, ?3)",
+                    params![name, folded, at.0],
+                )?;
+                transaction.last_insert_rowid()
+            }
+        };
+        for (each, path) in cells.iter().zip(texts) {
+            transaction.execute(
+                "INSERT INTO remix_cell (remix_set, slot, cell, path, one_shot, bpm, gain, gate, \
+                 reverse) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    id,
+                    each.slot as i64,
+                    each.cell as i64,
+                    path,
+                    each.one_shot,
+                    positive(each.bpm),
+                    each.gain_db,
+                    each.gate,
+                    each.reverse
+                ],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(RemixSetId(id))
+    }
+
+    fn remix_sets(&self) -> Result<Vec<RemixSetSummary>, LibraryError> {
+        let mut select = self.connection.prepare(
+            "SELECT s.id, s.name, s.saved, \
+             (SELECT count(*) FROM remix_cell c WHERE c.remix_set = s.id) \
+             FROM remix_set s ORDER BY s.folded, s.id",
+        )?;
+        let sets = select
+            .query_map([], |row| {
+                Ok(RemixSetSummary {
+                    id: RemixSetId(row.get(0)?),
+                    name: row.get(1)?,
+                    saved: Timestamp(row.get(2)?),
+                    cells: usize::try_from(row.get::<_, i64>(3)?).unwrap_or(0),
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(sets)
+    }
+
+    fn remix_set(&self, id: RemixSetId) -> Result<RemixSet, LibraryError> {
+        let (name, saved) = self
+            .connection
+            .query_row(
+                "SELECT name, saved FROM remix_set WHERE id = ?1",
+                [id.0],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .optional()?
+            .ok_or(LibraryError::NoSuchSet)?;
+        let mut select = self.connection.prepare(
+            "SELECT slot, cell, path, one_shot, bpm, gain, gate, reverse FROM remix_cell \
+             WHERE remix_set = ?1 ORDER BY slot, cell",
+        )?;
+        let rows = select.query_map([id.0], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                RemixSetCell {
+                    slot: 0,
+                    cell: 0,
+                    path: PathBuf::from(row.get::<_, String>(2)?),
+                    one_shot: row.get(3)?,
+                    bpm: positive(row.get(4)?),
+                    gain_db: row.get(5)?,
+                    gate: row.get(6)?,
+                    reverse: row.get(7)?,
+                },
+            ))
+        })?;
+        let mut cells = Vec::new();
+        for row in rows {
+            let (slot, cell, mut each) = row?;
+            // A row written by hand outside the grid is left out; the key keeps them unique.
+            let (Ok(slot), Ok(cell)) = (usize::try_from(slot), usize::try_from(cell)) else {
+                continue;
+            };
+            if slot >= REMIX_SLOTS || cell >= REMIX_CELLS {
+                continue;
+            }
+            each.slot = slot;
+            each.cell = cell;
+            if !each.gain_db.is_finite() {
+                each.gain_db = 0.0;
+            }
+            cells.push(each);
+        }
+        Ok(RemixSet {
+            id,
+            name,
+            saved: Timestamp(saved),
+            cells,
+        })
+    }
+
+    fn delete_remix_set(&mut self, id: RemixSetId) -> Result<(), LibraryError> {
+        let changed = self
+            .connection
+            .execute("DELETE FROM remix_set WHERE id = ?1", [id.0])?;
+        if changed == 0 {
+            return Err(LibraryError::NoSuchSet);
+        }
         Ok(())
     }
 

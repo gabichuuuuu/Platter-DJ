@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use platter_core::{DeckId, Stem, TrackMemory};
 use platter_library::{
-    Column, Library, LibraryError, MAX_KEY, MAX_TAG_CHARS, NodeId, NodeKind, Query, SessionId,
-    Source, SqliteLibrary, StemFolderError, Timestamp, TrackId, TrackTags, find_stems,
+    Column, Library, LibraryError, MAX_KEY, MAX_TAG_CHARS, NodeId, NodeKind, Query, RemixSetCell,
+    SessionId, Source, SqliteLibrary, StemFolderError, Timestamp, TrackId, TrackTags, find_stems,
 };
 
 /// A fresh directory for one test; names are unique among the tests, which run in parallel.
@@ -510,12 +510,12 @@ fn a_library_from_a_newer_version_is_refused_unchanged() {
     drop(SqliteLibrary::open(&file).unwrap());
     {
         let connection = rusqlite::Connection::open(&file).unwrap();
-        connection.pragma_update(None, "user_version", 8).unwrap();
+        connection.pragma_update(None, "user_version", 9).unwrap();
     }
     let before = std::fs::read(&file).unwrap();
     assert!(matches!(
         SqliteLibrary::open(&file),
-        Err(LibraryError::Newer { version: 8 })
+        Err(LibraryError::Newer { version: 9 })
     ));
     assert_eq!(std::fs::read(&file).unwrap(), before);
 }
@@ -537,7 +537,7 @@ fn a_library_of_the_first_version_is_brought_up_to_date_with_what_it_held() {
         let connection = rusqlite::Connection::open(&file).unwrap();
         connection
             .execute_batch(
-                "DROP TABLE stem; DROP TABLE rule; DROP TABLE preparation; DROP TABLE favourite; ALTER TABLE track DROP COLUMN colour; ALTER TABLE track DROP COLUMN rating; ALTER TABLE track DROP COLUMN comment; ALTER TABLE track DROP COLUMN memory; ALTER TABLE track DROP COLUMN key; ALTER TABLE track DROP COLUMN loudness; ALTER TABLE track DROP COLUMN analysed; PRAGMA user_version = 1;",
+                "DROP TABLE remix_cell; DROP TABLE remix_set; DROP TABLE stem; DROP TABLE rule; DROP TABLE preparation; DROP TABLE favourite; ALTER TABLE track DROP COLUMN colour; ALTER TABLE track DROP COLUMN rating; ALTER TABLE track DROP COLUMN comment; ALTER TABLE track DROP COLUMN memory; ALTER TABLE track DROP COLUMN key; ALTER TABLE track DROP COLUMN loudness; ALTER TABLE track DROP COLUMN analysed; PRAGMA user_version = 1;",
             )
             .unwrap();
     }
@@ -557,21 +557,21 @@ fn a_library_of_the_first_version_is_brought_up_to_date_with_what_it_held() {
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap()
     };
-    assert_eq!(version(&file), 7);
+    assert_eq!(version(&file), 8);
 
     // A file of the second version keeps its preparation list and gains the favourites.
     {
         let connection = rusqlite::Connection::open(&file).unwrap();
         connection
             .execute_batch(
-                "DROP TABLE stem; DROP TABLE rule; DROP TABLE favourite; ALTER TABLE track DROP COLUMN colour; ALTER TABLE track DROP COLUMN rating; ALTER TABLE track DROP COLUMN comment; ALTER TABLE track DROP COLUMN memory; ALTER TABLE track DROP COLUMN key; ALTER TABLE track DROP COLUMN loudness; ALTER TABLE track DROP COLUMN analysed; PRAGMA user_version = 2;",
+                "DROP TABLE remix_cell; DROP TABLE remix_set; DROP TABLE stem; DROP TABLE rule; DROP TABLE favourite; ALTER TABLE track DROP COLUMN colour; ALTER TABLE track DROP COLUMN rating; ALTER TABLE track DROP COLUMN comment; ALTER TABLE track DROP COLUMN memory; ALTER TABLE track DROP COLUMN key; ALTER TABLE track DROP COLUMN loudness; ALTER TABLE track DROP COLUMN analysed; PRAGMA user_version = 2;",
             )
             .unwrap();
     }
     let library = SqliteLibrary::open(&file).unwrap();
     assert_eq!(library.preparation().unwrap(), Some(list));
     assert!(library.favourites().unwrap().is_empty());
-    assert_eq!(version(&file), 7);
+    assert_eq!(version(&file), 8);
 
     // A file of the fourth version keeps its colours and gains what a deck learns.
     let track = library.track_at(Path::new("/a")).unwrap().unwrap().id;
@@ -580,12 +580,12 @@ fn a_library_of_the_first_version_is_brought_up_to_date_with_what_it_held() {
         let connection = rusqlite::Connection::open(&file).unwrap();
         connection
             .execute_batch(
-                "DROP TABLE stem; DROP TABLE rule; UPDATE track SET colour = 3; ALTER TABLE track DROP COLUMN memory; ALTER TABLE track DROP COLUMN key; ALTER TABLE track DROP COLUMN loudness; ALTER TABLE track DROP COLUMN analysed; PRAGMA user_version = 4;",
+                "DROP TABLE remix_cell; DROP TABLE remix_set; DROP TABLE stem; DROP TABLE rule; UPDATE track SET colour = 3; ALTER TABLE track DROP COLUMN memory; ALTER TABLE track DROP COLUMN key; ALTER TABLE track DROP COLUMN loudness; ALTER TABLE track DROP COLUMN analysed; PRAGMA user_version = 4;",
             )
             .unwrap();
     }
     let mut library = SqliteLibrary::open(&file).unwrap();
-    assert_eq!(version(&file), 7);
+    assert_eq!(version(&file), 8);
     let kept = library.track_at(Path::new("/a")).unwrap().unwrap();
     assert_eq!((kept.colour, kept.key, kept.loudness), (3, None, None));
     library.set_analysis(track, Some(21), Some(-8.5)).unwrap();
@@ -962,4 +962,114 @@ fn a_folder_gives_the_four_audio_files_named_after_the_stems() {
         find_stems(&folder.join("absent"), audio),
         Err(StemFolderError::Unreadable(_))
     ));
+}
+
+fn cell(slot: usize, cell: usize, path: &str) -> RemixSetCell {
+    RemixSetCell {
+        slot,
+        cell,
+        path: PathBuf::from(path),
+        one_shot: false,
+        bpm: Some(124.0),
+        gain_db: -3.0,
+        gate: false,
+        reverse: false,
+    }
+}
+
+#[test]
+fn a_remix_set_is_kept_with_its_cells_and_replaced_by_one_of_the_same_name() {
+    let mut library = library("remix-sets");
+    let mut shot = cell(3, 15, "/samples/hit.wav");
+    shot.one_shot = true;
+    shot.bpm = None;
+    shot.gate = true;
+    shot.reverse = true;
+    let first = library
+        .save_remix_set(
+            "Warm up",
+            Timestamp(10),
+            &[cell(0, 0, "/samples/loop.wav"), shot.clone()],
+        )
+        .unwrap();
+    let kept = library.remix_set(first).unwrap();
+    assert_eq!((kept.name.as_str(), kept.saved), ("Warm up", Timestamp(10)));
+    assert_eq!(kept.cells, [cell(0, 0, "/samples/loop.wav"), shot]);
+
+    // The same name in another case replaces the set and keeps its identifier.
+    let again = library
+        .save_remix_set("WARM UP", Timestamp(20), &[cell(1, 2, "/samples/pad.wav")])
+        .unwrap();
+    assert_eq!(again, first);
+    let other = library
+        .save_remix_set("Afters", Timestamp(30), &[])
+        .unwrap();
+    let listed = library.remix_sets().unwrap();
+    assert_eq!(
+        listed
+            .iter()
+            .map(|set| (set.id, set.name.as_str(), set.cells))
+            .collect::<Vec<_>>(),
+        [(other, "Afters", 0), (first, "WARM UP", 1)]
+    );
+
+    library.delete_remix_set(first).unwrap();
+    assert!(matches!(
+        library.remix_set(first),
+        Err(LibraryError::NoSuchSet)
+    ));
+    assert!(matches!(
+        library.delete_remix_set(first),
+        Err(LibraryError::NoSuchSet)
+    ));
+}
+
+#[test]
+fn a_remix_set_with_a_cell_outside_the_grid_twice_or_not_a_number_is_refused() {
+    let mut library = library("remix-set-refused");
+    let mut loud = cell(0, 1, "/b.wav");
+    loud.gain_db = f64::NAN;
+    let mut fast = cell(0, 1, "/b.wav");
+    fast.bpm = Some(f64::INFINITY);
+    for cells in [
+        vec![cell(4, 0, "/a.wav")],
+        vec![cell(0, 16, "/a.wav")],
+        vec![cell(0, 0, "/a.wav"), cell(0, 0, "/b.wav")],
+        vec![loud],
+        vec![fast],
+    ] {
+        assert!(matches!(
+            library.save_remix_set("Set", Timestamp(1), &cells),
+            Err(LibraryError::InvalidCell)
+        ));
+    }
+    assert!(matches!(
+        library.save_remix_set("", Timestamp(1), &[]),
+        Err(LibraryError::InvalidName)
+    ));
+    assert!(library.remix_sets().unwrap().is_empty());
+}
+
+#[test]
+fn a_library_of_the_seventh_version_gains_remix_sets_and_keeps_its_stems() {
+    let directory = directory("upgrade-remix");
+    let file = directory.join("library.db");
+    let track = {
+        let mut library = SqliteLibrary::open(&file).unwrap();
+        let track = add(&mut library, "/a", "Alpha", "X");
+        let stems = Stem::ALL.map(|stem| PathBuf::from(format!("/stems/{stem}.wav")));
+        library.set_stems(track, Some(&stems)).unwrap();
+        track
+    };
+    {
+        let connection = rusqlite::Connection::open(&file).unwrap();
+        connection
+            .execute_batch("DROP TABLE remix_cell; DROP TABLE remix_set; PRAGMA user_version = 7;")
+            .unwrap();
+    }
+    let mut library = SqliteLibrary::open(&file).unwrap();
+    assert!(library.stems(track).unwrap().is_some());
+    assert!(library.remix_sets().unwrap().is_empty());
+    library.save_remix_set("Set", Timestamp(1), &[]).unwrap();
+    assert_eq!(library.remix_sets().unwrap().len(), 1);
 }

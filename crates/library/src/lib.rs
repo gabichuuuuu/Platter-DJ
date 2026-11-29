@@ -156,6 +156,60 @@ pub struct Track {
 /// The files of the stems of a track, in the order of [`platter_core::Stem::ALL`].
 pub type StemPaths = [PathBuf; platter_core::Stem::COUNT];
 
+/// The slots of a remix set, and the cells of each slot.
+pub const REMIX_SLOTS: usize = 4;
+pub const REMIX_CELLS: usize = 16;
+
+/// A remix set kept in the library.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RemixSetId(i64);
+
+impl RemixSetId {
+    /// The set with the identifier the library file gives it, as a command names it. The
+    /// library answers [`LibraryError::NoSuchSet`] when there is none.
+    pub fn new(raw: i64) -> Self {
+        Self(raw)
+    }
+
+    pub fn raw(self) -> i64 {
+        self.0
+    }
+}
+
+/// A cell of a remix set: the file of its sample and how it plays.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RemixSetCell {
+    /// Below [`REMIX_SLOTS`].
+    pub slot: usize,
+    /// Below [`REMIX_CELLS`].
+    pub cell: usize,
+    pub path: PathBuf,
+    pub one_shot: bool,
+    /// The tempo of the sample; none plays it at its own speed.
+    pub bpm: Option<f64>,
+    pub gain_db: f64,
+    pub gate: bool,
+    pub reverse: bool,
+}
+
+/// A remix set as the browser lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RemixSetSummary {
+    pub id: RemixSetId,
+    pub name: String,
+    pub saved: Timestamp,
+    pub cells: usize,
+}
+
+/// A remix set with its cells, by slot and cell.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RemixSet {
+    pub id: RemixSetId,
+    pub name: String,
+    pub saved: Timestamp,
+    pub cells: Vec<RemixSetCell>,
+}
+
 /// The highest number of a key, B minor.
 pub const MAX_KEY: u8 = 23;
 
@@ -348,6 +402,18 @@ pub trait Library: Send {
     /// Links a set of stems to a track, in place of the one before, or with `None` forgets
     /// the link. No file is touched.
     fn set_stems(&mut self, track: TrackId, stems: Option<&StemPaths>) -> Result<(), LibraryError>;
+    /// Keeps `cells` as the set called `name`, in place of a set of that name, compared
+    /// without case, that was kept before: `docs/behavior/remix-deck.md`, *Remix sets*.
+    fn save_remix_set(
+        &mut self,
+        name: &str,
+        at: Timestamp,
+        cells: &[RemixSetCell],
+    ) -> Result<RemixSetId, LibraryError>;
+    /// The sets kept, by name.
+    fn remix_sets(&self) -> Result<Vec<RemixSetSummary>, LibraryError>;
+    fn remix_set(&self, id: RemixSetId) -> Result<RemixSet, LibraryError>;
+    fn delete_remix_set(&mut self, id: RemixSetId) -> Result<(), LibraryError>;
 
     fn create(
         &mut self,
