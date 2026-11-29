@@ -813,9 +813,13 @@ screen draws it. Behaviour note: `docs/behavior/remix-deck.md`.
     one, and `Gate` and `Rev` when they apply, joined by ` · `.
   - Playing: `surface-pressed` body and a 3px LED strip (`stroke-led`) along its top edge in the deck colour.
   - Waiting for its boundary: the LED strip in the darker step of the deck colour (`deck-x-low`). It does not flash.
-- **Slot strip**, 30px, under the cells, `space-2` below them: a row of keys 18px high with the mute key `M` (20 × 18, lit with `text-primary` while muted), the
+- **Slot strip**, 50px, under the cells, `space-2` below them: a first row of keys 18px high with the mute key `M` (20 × 18, lit with `text-primary` while muted), the
   punch key `P` (20 × 18, lit with `text-primary`), the key `Stop` (sized to its label, 18px high; disabled while nothing in the
-  slot plays or waits), all three in `label` style, 2px apart; under the row, 2px apart, the volume bar of `StemLanes` across the
+  slot plays or waits), all three in `label` style, 2px apart; 2px under it a second row with the effect send key `FX` (20 × 18,
+  `label` style, lit with `text-primary` while the slot goes through the effects), the cue key (20 × 18, the headphones glyph at
+  12px, lit with `text-primary` while cued) and, 4px after them to the end of the slot, the filter bar: a 4px `bg-app` track with
+  a `line-key` hairline, a 1 × 6 `line-control` mark at its middle and a `text-primary` fill from the middle to the left for the
+  low-pass and to the right for the high-pass; under the second row, 2px apart, the volume bar of `StemLanes` across the
   width of the slot in a 10px row, filled in `text-secondary` while the slot is muted.
 
 ##### Behaviour
@@ -828,11 +832,13 @@ screen draws it. Behaviour note: `docs/behavior/remix-deck.md`.
 - The context menu of a cell (secondary click, or Shift+F10): `Loop` or `One-shot`, `Latch` or `Gate`, `Reverse`, `Capture from
   deck X` for each of the other decks, and `Clear`. Items that do not apply to an empty cell are left out; an empty cell offers the
   captures only.
-- The keys of the strip emit `remix.slot.mute.toggle`, `remix.slot.punch.toggle` and `remix.slot.stop`; the volume bar emits
-  `remix.slot.volume.set` (drag, arrows, double click back to the top). The `Select` emits `remix.quantize.set`.
+- The keys of the strip emit `remix.slot.mute.toggle`, `remix.slot.punch.toggle`, `remix.slot.stop`,
+  `remix.slot.fx_send.toggle` and `remix.slot.cue.toggle`; the volume bar emits `remix.slot.volume.set` (drag, arrows, double
+  click back to the top); the filter bar emits `remix.slot.filter.set` (drag, arrows, double click back to the middle). The `Select` emits `remix.quantize.set`.
 - The page keys emit `remix.page.set` with the deck and the page. The page is kept per deck for the session, not in the settings.
 - Names for screen readers and tooltips: "Cell 5 of slot 2: Drums 1", "Empty cell 5 of slot 2", "Mute slot 2", "Punch slot 2",
-  "Stop slot 2", "Volume of slot 2", "Quantize of deck A", "Page 2 of deck A".
+  "Stop slot 2", "Send slot 2 to the effects", "Hear slot 2 in the headphones", "Filter of slot 2", "Volume of slot 2",
+  "Quantize of deck A", "Page 2 of deck A".
 
 #### LiveDeck
 

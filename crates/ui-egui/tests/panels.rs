@@ -2741,6 +2741,9 @@ fn a_remix_deck_shows_its_grid_in_the_place_of_the_track_controls() {
             "remix.slot.punch.toggle",
             "remix.slot.stop",
             "remix.slot.volume.set",
+            "remix.slot.fx_send.toggle",
+            "remix.slot.cue.toggle",
+            "remix.slot.filter.set",
         ] {
             let count = stage
                 .controls()
@@ -2795,6 +2798,54 @@ fn shift_and_a_press_on_the_cell_a_slot_plays_stop_the_slot() {
         })]
     );
     assert!(stage.pointer(centre, Some(false)).is_empty());
+}
+
+#[test]
+fn the_second_row_of_a_slot_sends_it_to_the_effects_and_the_headphones() {
+    let mut stage = Stage::new(&state_named("two-deck-remix"));
+    let first = |stage: &Stage, command: &str| {
+        stage
+            .controls()
+            .into_iter()
+            .find(|control| control.command == command)
+            .unwrap()
+            .rect
+            .center()
+    };
+    let fx = first(&stage, "remix.slot.fx_send.toggle");
+    assert_eq!(
+        stage.click(fx),
+        vec![Action::Engine(Command::RemixSlotFxSendToggle {
+            deck: DeckId::B,
+            slot: 0,
+        })]
+    );
+    let cue = first(&stage, "remix.slot.cue.toggle");
+    assert_eq!(
+        stage.click(cue),
+        vec![Action::Engine(Command::RemixSlotCueToggle {
+            deck: DeckId::B,
+            slot: 0,
+        })]
+    );
+    // A click a quarter of the way along the filter bar sets a low-pass halfway.
+    let filter = stage
+        .controls()
+        .into_iter()
+        .find(|control| control.command == "remix.slot.filter.set")
+        .unwrap()
+        .rect;
+    let quarter = egui::pos2(filter.left() + filter.width() / 4.0, filter.center().y);
+    match stage.click(quarter).as_slice() {
+        [
+            Action::Engine(Command::RemixSlotFilterSet {
+                deck: DeckId::B,
+                slot: 0,
+                position,
+            }),
+        ] => assert!((position + 0.5).abs() < 0.03, "{position}"),
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]

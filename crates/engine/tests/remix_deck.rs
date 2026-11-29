@@ -13,11 +13,12 @@ use common::{RATE, Rig, rate};
 use platter_core::{Bpm, DeckId, SampleRate};
 use platter_engine::command::{Args, Value};
 use platter_engine::{
-    AnalysedTempo, Analyser, CellId, CellMode, Command, DeckKind, Engine, Event, TrackAnalysis,
+    AnalysedTempo, Analyser, CellId, CellMode, Command, DeckKind, EffectKind, Engine, Event,
+    FxUnit, TrackAnalysis,
 };
 use platter_testkit::files::wav_pcm16;
 use platter_testkit::measure::sine_fit;
-use platter_testkit::signal::{stereo, to_i16};
+use platter_testkit::signal::{channel, stereo, to_i16};
 
 const A: DeckId = DeckId::A;
 /// Frames of one beat of the clock, which starts at 120 BPM.
@@ -900,4 +901,120 @@ fn the_commands_parse_their_parameters() {
         Ok(Command::RemixQuantizeSet { beats: Some(8), .. })
     ));
     assert!(parse("remix.quantize.set", &[("deck", "a"), ("beats", "3")]).is_err());
+}
+
+/// A loop at `hz` playing in slot 1 of a remix deck.
+fn slot_rig(name: &str, hz: f64) -> Rig {
+    let mut rig = remix_rig();
+    load(&mut rig, cell(0, 0), sample_file(name, &sine(hz, 1.0)));
+    trigger(&mut rig, cell(0, 0));
+    rig.run(1.0);
+    rig
+}
+
+#[test]
+fn the_filter_of_a_slot_takes_its_highs_away_and_leaves_it_alone_in_the_middle() {
+    let mut rig = slot_rig("filter", 3_000.0);
+    let open = amplitude(&rig.run(0.5), 3_000.0);
+    assert!(open > 0.4, "{open}");
+
+    rig.send(Command::RemixSlotFilterSet {
+        deck: A,
+        slot: 0,
+        position: -0.9,
+    });
+    rig.run(0.2);
+    let low_passed = amplitude(&rig.run(0.5), 3_000.0);
+    assert!(low_passed < open / 10.0, "{low_passed} against {open}");
+    assert_eq!(rig.engine.snapshot().decks[A.index()].remix.filter[0], -0.9);
+
+    rig.send(Command::RemixSlotFilterSet {
+        deck: A,
+        slot: 0,
+        position: 0.0,
+    });
+    rig.run(0.2);
+    let back = amplitude(&rig.run(0.5), 3_000.0);
+    assert!((back - open).abs() < 0.002, "{back} against {open}");
+
+    for position in [1.5, -1.01, f64::NAN] {
+        let refused = rig.engine.dispatch(Command::RemixSlotFilterSet {
+            deck: A,
+            slot: 0,
+            position,
+        });
+        assert!(refused.is_err(), "{position}");
+    }
+    assert_eq!(rig.engine.snapshot().decks[A.index()].remix.filter[0], 0.0);
+}
+
+#[test]
+fn a_slot_goes_through_the_effects_of_its_channel_only_with_its_fx_key() {
+    let mut rig = slot_rig("fx-send", 1_000.0);
+    // Unit 1 on deck A: its filter fully to the low-pass, fully wet.
+    let unit = FxUnit::ALL[0];
+    for command in [
+        Command::FxSlotEffectSet {
+            unit,
+            slot: 0,
+            effect: Some(EffectKind::Filter),
+        },
+        Command::FxSlotAmountSet {
+            unit,
+            slot: 0,
+            position: 0.0,
+        },
+        Command::FxSlotToggle { unit, slot: 0 },
+        Command::FxUnitDryWetSet {
+            unit,
+            position: 1.0,
+        },
+        Command::MixerFxAssignToggle { deck: A, unit },
+    ] {
+        rig.send(command);
+    }
+    rig.run(0.2);
+    let around = amplitude(&rig.run(0.5), 1_000.0);
+    // The slot goes around the unit: the tone is heard as it is.
+    assert!(around > 0.4, "{around}");
+
+    rig.send(Command::RemixSlotFxSendToggle { deck: A, slot: 0 });
+    assert!(rig.engine.snapshot().decks[A.index()].remix.fx_send[0]);
+    rig.run(0.2);
+    let through = amplitude(&rig.run(0.5), 1_000.0);
+    assert!(through < around / 10.0, "{through} against {around}");
+
+    rig.send(Command::RemixSlotFxSendToggle { deck: A, slot: 0 });
+    rig.run(0.2);
+    let again = amplitude(&rig.run(0.5), 1_000.0);
+    assert!((again - around).abs() < 0.002, "{again} against {around}");
+}
+
+#[test]
+fn a_cued_slot_is_heard_in_the_headphones_before_the_fader() {
+    let mut rig = slot_rig("cue", 1_000.0);
+    rig.send(Command::MixerFaderSet {
+        deck: A,
+        position: 0.0,
+    });
+    let output = rig.run_channels(0.5, 4);
+    assert!(channel(&output, 4, 2).iter().all(|sample| *sample == 0.0));
+
+    rig.send(Command::RemixSlotCueToggle { deck: A, slot: 0 });
+    assert!(rig.engine.snapshot().decks[A.index()].remix.cue[0]);
+    rig.run_channels(0.2, 4);
+    let output = rig.run_channels(0.5, 4);
+    for side in [2, 3] {
+        let heard = amplitude(&channel(&output, 4, side), 1_000.0);
+        assert!((heard - 0.5).abs() < 0.01, "{side}: {heard}");
+    }
+    // The closed fader keeps it out of the master.
+    assert!(amplitude(&channel(&output, 4, 0), 1_000.0) < 0.001);
+
+    // Pre-listening the channel too does not hear the slot twice.
+    rig.send(Command::MixerCueToggle { deck: A });
+    rig.run_channels(0.2, 4);
+    let output = rig.run_channels(0.5, 4);
+    let heard = amplitude(&channel(&output, 4, 2), 1_000.0);
+    assert!((heard - 0.5).abs() < 0.01, "{heard}");
 }

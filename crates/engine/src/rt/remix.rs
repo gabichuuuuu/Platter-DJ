@@ -8,6 +8,7 @@
 
 use platter_core::SampleRate;
 use platter_dsp::Frame;
+use platter_dsp::filter::OneKnobFilter;
 use platter_dsp::smooth::Smoothed;
 use rtrb::Producer;
 
@@ -123,11 +124,28 @@ struct Slot {
     stop_at: Option<Option<f64>>,
     volume: Smoothed,
     mute: Smoothed,
+    /// The one-knob filter of the slot, after its volume.
+    filter: OneKnobFilter,
+    filter_position: Smoothed,
+    /// One while the slot goes through the effects of its channel, zero while it goes around
+    /// them, between the two while it changes.
+    send: Smoothed,
+    /// One while the slot is heard in the headphones.
+    cue: Smoothed,
     /// A new loop starts where the one before had reached in its beats, not at its beginning.
     punch: bool,
     /// The beat the latest cell of the slot started on, while the slot plays: what a punched
     /// cell counts its place from.
     timeline: Option<f64>,
+}
+
+/// A frame of the grid: what goes through the effects of the channel, what goes around them,
+/// and what the slots send to the headphones.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct GridFrame {
+    pub(super) sent: Frame,
+    pub(super) around: Frame,
+    pub(super) cued: Frame,
 }
 
 /// The cell a slot plays and the one it waits to start, for the snapshot.
@@ -155,6 +173,10 @@ impl RemixPlayer {
             stop_at: None,
             volume: Smoothed::new(1.0, rate, FADE_MS),
             mute: Smoothed::new(1.0, rate, FADE_MS),
+            filter: OneKnobFilter::new(rate),
+            filter_position: Smoothed::new(0.0, rate, FADE_MS),
+            send: Smoothed::new(0.0, rate, FADE_MS),
+            cue: Smoothed::new(0.0, rate, FADE_MS),
             punch: false,
             timeline: None,
         };
@@ -273,6 +295,30 @@ impl RemixPlayer {
         }
     }
 
+    /// The filter of a slot, `-1.0` the lowest low-pass, `0.0` off, `1.0` the highest
+    /// high-pass.
+    pub(super) fn set_filter(&mut self, slot: usize, position: f32) {
+        if let Some(slot) = self.slots.get_mut(slot)
+            && position.is_finite()
+        {
+            slot.filter_position.set(position.clamp(-1.0, 1.0));
+        }
+    }
+
+    /// Whether a slot goes through the effects of its channel.
+    pub(super) fn set_send(&mut self, slot: usize, on: bool) {
+        if let Some(slot) = self.slots.get_mut(slot) {
+            slot.send.set(if on { 1.0 } else { 0.0 });
+        }
+    }
+
+    /// Whether a slot is heard in the headphones.
+    pub(super) fn set_cue(&mut self, slot: usize, on: bool) {
+        if let Some(slot) = self.slots.get_mut(slot) {
+            slot.cue.set(if on { 1.0 } else { 0.0 });
+        }
+    }
+
     pub(super) fn set_punch(&mut self, slot: usize, on: bool) {
         if let Some(slot) = self.slots.get_mut(slot) {
             slot.punch = on;
@@ -322,10 +368,15 @@ impl RemixPlayer {
 
     /// The next frame of the grid. `beat` counts the beats of the clock with the phase of this
     /// frame; `bpm` is its tempo.
-    pub(super) fn next(&mut self, beat: f64, bpm: f64, retired: &mut Producer<Retired>) -> Frame {
+    pub(super) fn next(
+        &mut self,
+        beat: f64,
+        bpm: f64,
+        retired: &mut Producer<Retired>,
+    ) -> GridFrame {
         let rate = self.rate;
         let engine_rate = self.engine_rate;
-        let mut out = [0.0f32; 2];
+        let mut out = GridFrame::default();
         for slot in &mut self.slots {
             // A slot with nothing that plays or waits has ended its run: the next cell starts
             // its own, punched or not.
@@ -384,8 +435,17 @@ impl RemixPlayer {
             if faded && let Some(voice) = slot.fading.take() {
                 finish(voice, retired);
             }
-            out[0] += sum[0] * level;
-            out[1] += sum[1] * level;
+            let position = slot.filter_position.advance();
+            let filtered = slot
+                .filter
+                .process([sum[0] * level, sum[1] * level], position);
+            let send = slot.send.advance();
+            let cue = slot.cue.advance();
+            for (side, sample) in filtered.into_iter().enumerate() {
+                out.sent[side] += sample * send;
+                out.around[side] += sample * (1.0 - send);
+                out.cued[side] += sample * cue;
+            }
         }
         out
     }

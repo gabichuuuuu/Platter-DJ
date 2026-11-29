@@ -812,6 +812,33 @@ fn process_neither_allocates_nor_frees() {
             deck: DeckId::C,
             slot: 0,
         },
+        // The filter, the effect send and the cue of a slot.
+        Command::RemixSlotFilterSet {
+            deck: DeckId::C,
+            slot: 0,
+            position: -0.6,
+        },
+        Command::RemixSlotFxSendToggle {
+            deck: DeckId::C,
+            slot: 0,
+        },
+        Command::RemixSlotCueToggle {
+            deck: DeckId::C,
+            slot: 0,
+        },
+        Command::RemixSlotFilterSet {
+            deck: DeckId::C,
+            slot: 0,
+            position: 0.7,
+        },
+        Command::RemixSlotFxSendToggle {
+            deck: DeckId::C,
+            slot: 0,
+        },
+        Command::RemixSlotCueToggle {
+            deck: DeckId::C,
+            slot: 0,
+        },
     ] {
         rig.send(command);
         run(&mut rig, 3);

@@ -72,6 +72,20 @@ beats of the master clock, a boundary of four beats falls on every fourth beat.
 - **Stop.** `remix.slot.stop` stops the cell of a slot on the next boundary, with the fade.
 - **Slot.** A volume from 0 to 1 and a mute, both smoothed. Commands for a cell that holds no
   sample (its mode, tempo or gain) leave it as it is.
+- **Slot filter.** A one-knob filter after the volume, from -1, the lowest low-pass, through 0,
+  where it is off and leaves the slot untouched, to 1, the highest high-pass: the filter of the
+  mixer channel (`docs/behavior/mixer.md`), one per slot. Its position is smoothed.
+- **Effect send.** A slot with its FX key on goes through the effect units assigned to its
+  channel and through the mixer effect, as a track does. With the key off, the default, the slot
+  takes the path that stems use around the effects (`docs/behavior/stems.md`): gain, equaliser,
+  channel filter and fader, no effect. The change crossfades over a few milliseconds.
+- **Cue.** A cued slot is heard in the headphones after its filter and before the strip of its
+  channel, so the channel fader and the crossfader do not close it; it is added to what the
+  pre-listened channels send there. It comes after the volume and the mute of the slot, so a muted
+  slot is silent in the headphones too. While its channel is pre-listened, the channel already
+  brings the slot to the headphones and the cue of the slot adds nothing, so it is never heard
+  twice. It reaches the headphones only on a device with a second pair of outputs, as
+  pre-listening does.
 - **Cell gain.** -12 to +12 dB, before the volume of the slot.
 - **Latch and gate.** A cell latches by default: it plays on after its key is released. In gate
   mode it plays only while the key is held: `remix.cell.release` stops it at once, with the fade,
@@ -104,6 +118,9 @@ Every action is a command:
 | `remix.slot.stop` | Stops the cell of the slot on the next boundary |
 | `remix.slot.volume.set` | `level` 0 to 1 |
 | `remix.slot.mute.toggle` | Mutes the slot, or lets it be heard again |
+| `remix.slot.filter.set` | `position` -1 to 1, off at 0 |
+| `remix.slot.fx_send.toggle` | Sends the slot through the effects of its channel, or around them |
+| `remix.slot.cue.toggle` | Sends the slot to the headphones, or takes it out |
 | `remix.cell.trigger_mode.set` | `mode` `latch` or `gate` |
 | `remix.cell.release` | The key of the cell is released: a cell in gate mode stops |
 | `remix.cell.reverse.toggle` | Plays the cell backwards, or forwards again |
@@ -113,14 +130,14 @@ Every action is a command:
 | `remix.page.set` | `page` 1 to 4: the four cells of each slot the face shows; kept for the session |
 
 The snapshot holds, for each deck, the name, mode, tempo, gain, trigger mode and direction of each
-cell, the cell each slot plays and the one it waits to start, and the volume, mute and punch of
-each slot.
+cell, the cell each slot plays and the one it waits to start, and the volume, mute, filter,
+effect send, cue and punch of each slot.
 
 ## Differences
 
 - **The grid on the screen.** A remix deck shows its grid in the place of everything under its
   header (`RemixGrid` in `docs/design/DESIGN.md`): four cells of each slot at a time on four pages,
-  the quantize, and the mute, punch, stop and volume of each slot. A cell acts while it is pressed,
+  the quantize, and the mute, punch, stop, effect send, cue, filter and volume of each slot. A cell acts while it is pressed,
   Shift and a press on the cell a slot plays stops the slot, a track dropped on a cell loads into it
   and the context menu of a cell sets its mode, latch or gate and direction, captures from another
   deck and clears it. The tempo and the gain of a cell have no control on the screen yet; they are
@@ -133,7 +150,11 @@ each slot.
   manual makes optional with a preference.
 - **Speed follows the tempo, and so does the pitch.** There is no key lock in a slot and no pitch per
   cell yet.
-- **Not yet:** the filter, the effect send and the cue of a slot, colours, moving the
+- **The effect send starts off.** The manual gives each slot a send to the effect units and does
+  not say how it starts. Platter keeps a slot out of the effects until its FX key is on, so an
+  effect switched on for a track does not reach a sample by surprise; before this key existed every
+  slot went through the effects.
+- **Not yet:** colours, moving the
   beatgrid of a cell, capture from the loop recorder, and saving or exporting a set. A capture is
   chosen in the menu of the cell, where the manual drags the title of the deck onto the cell. The grid is empty when Platter starts and the type of a remix deck is
   not kept in the settings: it starts as a track deck. A restart of the engine, on a change of
@@ -149,6 +170,10 @@ each slot.
 ## Edge cases
 
 - Triggering an empty cell does nothing; the slot keeps playing what it played.
+- A filter position outside -1 to 1, or not a number, is refused and the slot keeps the one it
+  had.
+- The effect send, the cue and the filter of a slot act on the cell it plays and the one that
+  fades out of it alike, and stay as they are while the slot is silent.
 - A file that cannot be decoded, or is longer than 64 seconds, leaves the cell as it was and
   reports the error.
 - Loading into a cell that plays or waits stops it with the fade, then replaces its sample; the
