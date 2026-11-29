@@ -1282,6 +1282,89 @@ fn the_pitch_of_a_cell_is_heard_only_with_the_key_lock_of_its_slot() {
     );
 }
 
+#[test]
+fn key_lock_turned_on_under_a_cell_that_plays_takes_that_cell() {
+    let mut rig = remix_rig();
+    rig.engine.set_key_lock_pumped();
+    load(
+        &mut rig,
+        cell(0, 3),
+        sample_file("lock-later", &sine(440.0, 1.0)),
+    );
+    rig.send(Command::RemixCellBpmSet {
+        deck: A,
+        at: cell(0, 3),
+        bpm: Bpm::new(100.0).unwrap(),
+    });
+    trigger(&mut rig, cell(0, 3));
+    rig.run(0.6);
+    // The slot gets its stretch while the cell plays, and nothing triggers it again.
+    rig.send(Command::RemixSlotKeyLockToggle { deck: A, slot: 0 });
+    rig.run(0.3);
+    // Measured a fifth of a second at a time, across two ends of the loop.
+    let locked = rig.run(2.0);
+    for chunk in locked.chunks(9_600) {
+        assert!(amplitude(chunk, 440.0) > 0.4, "{}", amplitude(chunk, 440.0));
+        assert!(
+            amplitude(chunk, 528.0) < 0.05,
+            "{}",
+            amplitude(chunk, 528.0)
+        );
+    }
+}
+
+#[test]
+fn a_cell_turned_backwards_while_it_plays_goes_back_from_where_it_is() {
+    let mut rig = remix_rig();
+    // A ramp from -0.4 to 0.4 over a second: turned around where it is, it falls from the
+    // level it had reached; read from the mirrored place, it would jump.
+    let frames = RATE as usize;
+    let ramp: Vec<f32> = (0..frames)
+        .map(|frame| -0.4 + 0.8 * frame as f32 / frames as f32)
+        .collect();
+    load(&mut rig, cell(0, 0), sample_file("turn", &ramp));
+    trigger(&mut rig, cell(0, 0));
+    // The cell starts on the next beat and is turned around partway up the ramp.
+    let mut heard = rig.run(0.7);
+    rig.send(Command::RemixCellReverseToggle {
+        deck: A,
+        at: cell(0, 0),
+    });
+    heard.extend(rig.run(0.05));
+    let after = &heard[heard.len() - 4_800..];
+    assert!(largest_step(after) < 0.01, "{}", largest_step(after));
+}
+
+#[test]
+fn a_loop_made_a_one_shot_after_a_few_passes_ends_at_the_end_of_its_pass() {
+    let mut rig = remix_rig();
+    // Half a second of sine from the next beat at 0.5 s: its third pass runs from 1.5 s to
+    // 2.0 s and becomes the last one at 1.85 s.
+    load(
+        &mut rig,
+        cell(0, 0),
+        sample_file("last-pass", &sine(440.0, 0.5)),
+    );
+    trigger(&mut rig, cell(0, 0));
+    rig.run(1.85);
+    rig.send(Command::RemixCellModeSet {
+        deck: A,
+        at: cell(0, 0),
+        mode: CellMode::OneShot,
+    });
+    let rest = rig.run(0.25);
+    assert!(
+        amplitude(&rest[..2_400], 440.0) > 0.4,
+        "{}",
+        amplitude(&rest[..2_400], 440.0)
+    );
+    assert!(
+        rest[rest.len() - 2_400..]
+            .iter()
+            .all(|sample| sample.abs() < 1e-3)
+    );
+}
+
 /// A loop at `hz` playing in slot 1 of a remix deck.
 fn slot_rig(name: &str, hz: f64) -> Rig {
     let mut rig = remix_rig();
