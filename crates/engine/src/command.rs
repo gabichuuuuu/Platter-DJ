@@ -1556,6 +1556,7 @@ pub const SPECS: &[CommandSpec] = &[
                 name: "play",
                 kind: ParamKind::Choice(PLAY_DIRECTIONS),
             },
+            number("semitones", -MAX_CELL_PITCH, MAX_CELL_PITCH),
         ],
     },
     CommandSpec {
@@ -2941,6 +2942,7 @@ impl Command {
                     gain_db: read.number("db")?,
                     gate: read.choice("trigger", TRIGGER_MODES, "latch, gate")? == 1,
                     reverse: read.choice("play", PLAY_DIRECTIONS, "forward, reverse")? == 1,
+                    pitch: read.number("semitones")?,
                 },
             },
             "remix.cell.trigger" => Self::RemixCellTrigger {

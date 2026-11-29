@@ -2078,6 +2078,7 @@ fn a_remix_set_saved_through_the_browser_is_listed_and_read_back_for_a_deck() {
         gain_db: 2.0,
         gate: false,
         reverse: true,
+        pitch: 0.0,
     };
     browser.save_remix_set("Peak tools".to_owned(), vec![cell.clone()]);
     wait(&mut browser, |browser| {

@@ -3,7 +3,8 @@
 
 use platter_core::{Bpm, DeckId};
 use platter_engine::{
-    CellId, CellMode, CellRestore, Command, DeckKind, MAX_CELL_GAIN_DB, RemixSnapshot,
+    CellId, CellMode, CellRestore, Command, DeckKind, MAX_CELL_GAIN_DB, MAX_CELL_PITCH,
+    RemixSnapshot,
 };
 use platter_library::{REMIX_CELLS, REMIX_SLOTS, RemixSet, RemixSetCell};
 
@@ -42,6 +43,7 @@ pub fn kept_cells(remix: &RemixSnapshot) -> Kept {
                 gain_db: info.gain_db,
                 gate: info.gate,
                 reverse: info.reverse,
+                pitch: info.pitch,
             });
         }
     }
@@ -82,6 +84,7 @@ pub fn load_commands(deck: DeckId, set: &RemixSet) -> Vec<Command> {
                         gain_db: kept.gain_db.clamp(-MAX_CELL_GAIN_DB, MAX_CELL_GAIN_DB),
                         gate: kept.gate,
                         reverse: kept.reverse,
+                        pitch: kept.pitch.clamp(-MAX_CELL_PITCH, MAX_CELL_PITCH),
                     },
                 },
                 None => Command::RemixCellClear { deck, at },
@@ -137,6 +140,7 @@ mod tests {
                 gain_db: -2.5,
                 gate: true,
                 reverse: false,
+                pitch: 0.0,
             }]
         );
     }
@@ -152,6 +156,7 @@ mod tests {
             gain_db,
             gate: false,
             reverse: true,
+            pitch: 14.0,
         };
         let set = RemixSet {
             id: RemixSetId::new(1),
@@ -184,6 +189,8 @@ mod tests {
         );
         assert_eq!(restored[1].1.bpm, Some(Bpm::new(128.0).unwrap()));
         assert!(restored[1].1.reverse);
+        // A pitch beyond what a cell takes is brought to its limit.
+        assert_eq!(restored[1].1.pitch, MAX_CELL_PITCH);
         let cleared = commands
             .iter()
             .filter(|command| {

@@ -1850,6 +1850,7 @@ impl Engine {
                 restore,
             } => {
                 ValueError::check("db", restore.gain_db, -MAX_CELL_GAIN_DB, MAX_CELL_GAIN_DB)?;
+                ValueError::check("semitones", restore.pitch, -MAX_CELL_PITCH, MAX_CELL_PITCH)?;
                 // The cell of a set holds its own sample or none: what it held goes first, so
                 // a file that cannot be read leaves it empty.
                 self.clear_cell(deck, at)?;

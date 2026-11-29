@@ -35,7 +35,8 @@ A sample with no file:
 - **The cells only.** The manual has the samples and their settings edited "until final" and
   then saved; the controls of a slot are what a DJ plays with during the mix, so loading a set
   does not move a fader the DJ left somewhere. A cell keeps its file, one-shot or loop, its tempo
-  (none plays it at its own speed), its gain in dB, gate and reverse.
+  (none plays it at its own speed), its gain in dB, gate and reverse; from version 9 of the
+  library file also its pitch in semitones (ADR 0050), 0 for a set saved before.
 - **In the library file**, version 8: `remix_set` (id, name, the name folded for comparison,
   the moment it was saved) and `remix_cell` (set, slot, cell, path and the settings above), one
   row per cell with a sample. Deleting a set deletes its cells; a set references files, not
@@ -61,8 +62,9 @@ A sample with no file:
 under the same name in another case replaces it and keeps its identifier, the list is sorted by
 name, deleting a set twice reports the second time, cells outside the grid, twice, or with a
 gain or a tempo that is not a number are refused, and a file of version 7 gains the tables and
-keeps its stems. `cargo test -p platter-engine --test remix_deck --test loop_recorder`: a cell
-restored from a set takes its mode, tempo, gain, gate and reverse and names its file, a plain
+keeps its stems; a file of version 8 keeps its sets, their cells at a pitch of 0, and a pitch
+that is not a number is refused. `cargo test -p platter-engine --test remix_deck --test loop_recorder`: a cell
+restored from a set takes its mode, tempo, gain, gate, reverse and pitch and names its file, a plain
 load names its file too, a gain above 12 dB is refused, and two captures of the loop recorder are
 written as `Loop recorder 1.wav` and `Loop recorder 2.wav`, the first decoding to the length of
 the loop. `cargo test -p platter-ui-egui --test panels --test collection`: the header offers the

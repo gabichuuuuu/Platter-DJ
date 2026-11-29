@@ -19,7 +19,7 @@ use crate::{
 /// Marks the file as a library of Platter: "PLTR".
 const APPLICATION_ID: i64 = 0x504C_5452;
 /// The version of the tables this code writes. A file at a higher one is refused.
-const SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = 9;
 /// How long a call waits for a file another program is writing.
 const BUSY_WAIT: Duration = Duration::from_secs(2);
 
@@ -68,8 +68,8 @@ CREATE INDEX played_session ON played(session);
 
 /// What each version adds to the one before, from version 2 on: the preparation list, the
 /// favourites, the colour, rating and comment of a track, what a deck learned of it, the rules
-/// of the smart playlists, the stems of a track, then the remix sets.
-const UPGRADES: [&str; 7] = [
+/// of the smart playlists, the stems of a track, the remix sets, then the pitch of their cells.
+const UPGRADES: [&str; 8] = [
     "
 CREATE TABLE preparation (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -130,6 +130,9 @@ CREATE TABLE remix_cell (
     reverse INTEGER NOT NULL,
     PRIMARY KEY (remix_set, slot, cell)
 );
+",
+    "
+ALTER TABLE remix_cell ADD COLUMN pitch REAL NOT NULL DEFAULT 0;
 ",
 ];
 
@@ -712,7 +715,9 @@ impl Library for SqliteLibrary {
                 .get_mut(each.slot)
                 .and_then(|slot| slot.get_mut(each.cell))
                 .ok_or(LibraryError::InvalidCell)?;
-            let numbers = each.gain_db.is_finite() && each.bpm.is_none_or(f64::is_finite);
+            let numbers = each.gain_db.is_finite()
+                && each.pitch.is_finite()
+                && each.bpm.is_none_or(f64::is_finite);
             if *place || !numbers {
                 return Err(LibraryError::InvalidCell);
             }
@@ -748,7 +753,7 @@ impl Library for SqliteLibrary {
         for (each, path) in cells.iter().zip(texts) {
             transaction.execute(
                 "INSERT INTO remix_cell (remix_set, slot, cell, path, one_shot, bpm, gain, gate, \
-                 reverse) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 reverse, pitch) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     id,
                     each.slot as i64,
@@ -758,7 +763,8 @@ impl Library for SqliteLibrary {
                     positive(each.bpm),
                     each.gain_db,
                     each.gate,
-                    each.reverse
+                    each.reverse,
+                    each.pitch
                 ],
             )?;
         }
@@ -796,7 +802,7 @@ impl Library for SqliteLibrary {
             .optional()?
             .ok_or(LibraryError::NoSuchSet)?;
         let mut select = self.connection.prepare(
-            "SELECT slot, cell, path, one_shot, bpm, gain, gate, reverse FROM remix_cell \
+            "SELECT slot, cell, path, one_shot, bpm, gain, gate, reverse, pitch FROM remix_cell \
              WHERE remix_set = ?1 ORDER BY slot, cell",
         )?;
         let rows = select.query_map([id.0], |row| {
@@ -812,6 +818,7 @@ impl Library for SqliteLibrary {
                     gain_db: row.get(5)?,
                     gate: row.get(6)?,
                     reverse: row.get(7)?,
+                    pitch: row.get(8)?,
                 },
             ))
         })?;
@@ -829,6 +836,9 @@ impl Library for SqliteLibrary {
             each.cell = cell;
             if !each.gain_db.is_finite() {
                 each.gain_db = 0.0;
+            }
+            if !each.pitch.is_finite() {
+                each.pitch = 0.0;
             }
             cells.push(each);
         }
