@@ -47,6 +47,16 @@ impl AutoSave {
         self.changed = None;
     }
 
+    /// The cells that differ from the kept ones, settled or not, to save as Platter closes.
+    pub fn pending(&mut self, kept: &Kept) -> Option<Vec<RemixSetCell>> {
+        let before = self.kept.as_ref()?;
+        if kept.loading > 0 || *before == kept.cells {
+            return None;
+        }
+        self.saved(kept.cells.clone());
+        Some(kept.cells.clone())
+    }
+
     /// The cells to save now, when they differ from the kept ones and have settled. Nothing is
     /// saved while a cell still loads.
     pub fn observe(&mut self, kept: &Kept, now: Instant) -> Option<Vec<RemixSetCell>> {
@@ -75,6 +85,65 @@ impl AutoSave {
                 None
             }
         }
+    }
+}
+
+/// The set each deck saved or loaded last in this run, by name, with its auto-save.
+#[derive(Debug, Default)]
+pub struct DeckSets([(Option<String>, AutoSave); DeckId::COUNT]);
+
+impl DeckSets {
+    /// `deck` saved its cells as the set `name`.
+    pub fn saved(&mut self, deck: DeckId, name: &str, cells: Vec<RemixSetCell>) {
+        let (named, auto) = &mut self.0[deck.index()];
+        *named = Some(name.to_owned());
+        auto.saved(cells);
+    }
+
+    /// `deck` loaded the set `name`.
+    pub fn loaded(&mut self, deck: DeckId, name: &str) {
+        let (named, auto) = &mut self.0[deck.index()];
+        *named = Some(name.to_owned());
+        auto.loaded();
+    }
+
+    /// `deck` stopped being a remix deck: what it holds next is no part of the set.
+    pub fn left(&mut self, deck: DeckId) {
+        self.0[deck.index()] = Default::default();
+    }
+
+    /// The set `name` was deleted: no deck saves it again. Names compare without case, as the
+    /// library compares them.
+    pub fn deleted(&mut self, name: &str) {
+        let name = name.to_lowercase();
+        for kept in &mut self.0 {
+            if kept
+                .0
+                .as_ref()
+                .is_some_and(|named| named.to_lowercase() == name)
+            {
+                *kept = Default::default();
+            }
+        }
+    }
+
+    /// The set of `deck` to save now with the cells `kept` gives, by its name: once they
+    /// settled, or at once when Platter is `closing`.
+    pub fn due(
+        &mut self,
+        deck: DeckId,
+        kept: &Kept,
+        now: Instant,
+        closing: bool,
+    ) -> Option<(String, Vec<RemixSetCell>)> {
+        let (named, auto) = &mut self.0[deck.index()];
+        let name = named.as_ref()?;
+        let cells = if closing {
+            auto.pending(kept)
+        } else {
+            auto.observe(kept, now)
+        }?;
+        Some((name.clone(), cells))
     }
 }
 
@@ -306,5 +375,50 @@ mod tests {
         // A save by hand is what the set holds from then on.
         auto.saved(cells(3.0).cells);
         assert_eq!(auto.observe(&cells(3.0), later + SETTLE * 8), None);
+        // A change Platter closes on before it settled is saved as it closes, once.
+        assert_eq!(auto.observe(&cells(4.0), later + SETTLE * 9), None);
+        assert_eq!(auto.pending(&cells(4.0)), Some(cells(4.0).cells));
+        assert_eq!(auto.pending(&cells(4.0)), None);
+        // A set just loaded has nothing pending.
+        auto.loaded();
+        assert_eq!(auto.pending(&cells(5.0)), None);
+    }
+
+    #[test]
+    fn a_deck_forgets_its_set_when_the_set_is_deleted_or_the_deck_is_no_longer_a_remix_deck() {
+        let one = |gain_db| Kept {
+            cells: vec![RemixSetCell {
+                slot: 0,
+                cell: 0,
+                path: PathBuf::from("loop.wav"),
+                one_shot: false,
+                bpm: None,
+                gain_db,
+                gate: false,
+                reverse: false,
+                pitch: 0.0,
+            }],
+            ..Kept::default()
+        };
+        let start = Instant::now();
+        let changed = |sets: &mut DeckSets, deck| {
+            assert_eq!(sets.due(deck, &one(-6.0), start, false), None);
+            sets.due(deck, &one(-6.0), start + SETTLE, false)
+        };
+        let mut sets = DeckSets::default();
+        sets.saved(DeckId::A, "Warm up", one(0.0).cells);
+        sets.saved(DeckId::B, "Peak", one(0.0).cells);
+        sets.saved(DeckId::C, "Afters", one(0.0).cells);
+        assert_eq!(
+            changed(&mut sets, DeckId::C),
+            Some(("Afters".to_owned(), one(-6.0).cells))
+        );
+        // Deleted under another case: deck A does not bring it back.
+        sets.deleted("WARM UP");
+        assert_eq!(changed(&mut sets, DeckId::A), None);
+        // Deck B became a track deck and a remix deck again, its grid emptied.
+        sets.left(DeckId::B);
+        assert_eq!(changed(&mut sets, DeckId::B), None);
+        assert_eq!(sets.due(DeckId::B, &Kept::default(), start, true), None);
     }
 }

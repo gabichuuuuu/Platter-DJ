@@ -221,8 +221,12 @@ With **auto-save** on, the set a deck saved or loaded last, during this run, is 
 its name whenever what it would keep changes: a sample loaded into a cell or taken out, a mode, a
 tempo, a gain, gate, reverse or a pitch. The save waits until the cells have stayed as they are
 for a second and no cell is still loading, so a gain turned over a second is saved once, at its
-end; a set just loaded is not saved again until something in it changes. A deck that neither
-saved nor loaded a set has nothing to save. With auto-save off the manual drops the changes; in
+end; a set just loaded is not saved again until something in it changes. A change that has not
+settled when Platter closes is saved as it closes. A deck that neither saved nor loaded a set has
+nothing to save, nor has one that stopped being a remix deck since, and a set deleted from the
+browser is forgotten by every deck that held it, so a later change does not bring it back. A cell
+whose file could not be read when the set was loaded is empty on the deck, and the first change
+saves the set without it. With auto-save off the manual drops the changes; in
 Platter they stay on the deck, as the DJ left them, until a save by hand.
 
 - **Not yet:** the samples of a set as samples of the collection, dragging a set onto a deck,
