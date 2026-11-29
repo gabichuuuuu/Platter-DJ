@@ -1340,10 +1340,10 @@ fn a_remix_set_dragged_onto_a_deck_loads_into_it() {
     let from = heading + egui::vec2(0.0, 27.0);
     // The play key of a track deck of the layout, and a cell of the remix deck.
     let targets = [
-        stage.controls("deck.play_pause")[0],
-        stage.controls("remix.cell.trigger")[0],
+        (stage.controls("deck.play_pause")[0], DeckId::A),
+        (stage.controls("remix.cell.trigger")[0], DeckId::D),
     ];
-    for to in targets {
+    for (to, deck) in targets {
         let button = |pos, pressed| Event::PointerButton {
             pos,
             button: PointerButton::Primary,
@@ -1359,9 +1359,11 @@ fn a_remix_set_dragged_onto_a_deck_loads_into_it() {
         actions.extend(stage.frame(vec![button(to, false)]));
         actions.extend(stage.frame(Vec::new()));
         assert!(
-            app(&actions)
-                .iter()
-                .any(|command| matches!(command, AppCommand::RemixSetLoad { set, .. } if *set == RemixSetId::new(1))),
+            app(&actions).iter().any(|command| *command
+                == AppCommand::RemixSetLoad {
+                    deck,
+                    set: RemixSetId::new(1)
+                }),
             "{actions:?}"
         );
     }
