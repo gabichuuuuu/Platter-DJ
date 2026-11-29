@@ -1966,6 +1966,13 @@ impl Collection {
         }
         self.exchanging = true;
         self.send(Request::Write(Write::ImportRemixSet(folder)));
+        // As after the import of playlists: the browser waits for the page, which comes after
+        // the tree that lists the new set.
+        let lookup = Lookup {
+            changes: self.lookup.changes.wrapping_add(1),
+            ..self.lookup.clone()
+        };
+        self.ask(lookup);
     }
 
     /// The remix set read for a deck since the last call.
