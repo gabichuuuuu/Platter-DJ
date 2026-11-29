@@ -73,7 +73,8 @@ through the browser is listed and read back for the deck that asked.
 
 ## Known limits
 
-- The samples of a set as samples of the collection, a list of the sets in the browser,
-  deleting a set, export and import, and the auto-save of an edited set are not done yet.
+- The samples of a set as samples of the collection, dragging a set from the browser onto a
+  deck, export and import, and the auto-save of an edited set are not done yet. The tree of the
+  browser lists the sets, and their menu loads one into a deck or deletes it.
 - A file a set names that was moved or deleted is found missing only when the set is loaded.
 - Captures no set uses stay in the folder of samples until the user deletes them.

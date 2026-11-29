@@ -173,6 +173,7 @@ enum Change {
     SaveRemixSet(String, Vec<RemixSetCell>),
     /// A set read for a deck to load.
     LoadRemixSet(DeckId, RemixSetId),
+    DeleteRemixSet(RemixSetId),
 }
 
 /// What Platter writes into the files: `docs/behavior/tag-writing.md`, *When Platter writes*.
@@ -500,6 +501,7 @@ fn apply(
         Change::LoadRemixSet(deck, set) => library
             .remix_set(set)
             .map(|set| Some(Reply::RemixSet(deck, set))),
+        Change::DeleteRemixSet(set) => library.delete_remix_set(set).map(|()| None),
         Change::DeleteTrack(track) => library.remove_track(track).map(|()| None),
         Change::SetColour(track, colour) => library.set_colour(track, colour).map(|()| None),
         Change::Details(tracks, details, fields, mode) => {
@@ -1881,6 +1883,11 @@ impl Collection {
     /// Reads the remix set `set` for `deck`; [`Self::take_loaded_set`] gives it once read.
     pub fn load_remix_set(&mut self, deck: DeckId, set: RemixSetId) {
         self.change(Change::LoadRemixSet(deck, set));
+    }
+
+    /// Deletes the remix set `set` from the library.
+    pub fn delete_remix_set(&mut self, set: RemixSetId) {
+        self.change(Change::DeleteRemixSet(set));
     }
 
     /// The remix set read for a deck since the last call.

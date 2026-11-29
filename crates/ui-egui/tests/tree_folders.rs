@@ -1,4 +1,5 @@
-//! Folders of playlists and *History* close and open in the tree, and *Recordings* comes last.
+//! Folders of playlists, *History* and *Remix sets* close and open in the tree, and
+//! *Recordings* comes last.
 //! Behaviour note: `docs/behavior/browser.md`, *Playlists*, *History* and *Recordings*.
 
 #![allow(clippy::unwrap_used)]
@@ -179,4 +180,30 @@ fn the_browser_keeps_what_is_closed() {
     assert!(!view.history_open);
     browser.apply(&AppCommand::BrowserFolderToggle { folder });
     assert!(browser.view().closed_folders.is_empty());
+    // The remix sets start hidden under their heading.
+    assert!(!browser.view().remix_sets_open);
+    browser.apply(&AppCommand::BrowserRemixSetsToggle);
+    assert!(browser.view().remix_sets_open);
+}
+
+/// `docs/behavior/remix-deck.md`, *Remix sets*.
+#[test]
+fn the_remix_sets_show_under_their_heading_and_hide() {
+    // Scrolled past *History* and its earlier sessions.
+    let scroll = 8.0 * 27.0;
+    let (texts, _, shell) = frame(&sample::remix_deck(), scroll, None);
+    assert!(texts.iter().any(|text| text == "Remix sets"));
+    assert!(texts.iter().any(|text| text == "Warm-up tools"));
+    let (_, sent, _) = frame(
+        &sample::remix_deck(),
+        scroll,
+        Some(chevron(&shell, "browser.remix_sets.toggle")),
+    );
+    assert_eq!(sent, [AppCommand::BrowserRemixSetsToggle]);
+
+    let mut scene = sample::remix_deck();
+    scene.browser.remix_sets_open = false;
+    let (texts, _, _) = frame(&scene, scroll, None);
+    assert!(texts.iter().any(|text| text == "Remix sets"));
+    assert!(!texts.iter().any(|text| text == "Warm-up tools"));
 }

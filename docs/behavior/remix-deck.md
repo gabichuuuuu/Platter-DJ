@@ -164,6 +164,8 @@ Every action is a command:
 | `remix.set.name` | `deck`: opens the field that names the set to save |
 | `remix.set.save` | `deck`, `name` of 1 to 200 characters: keeps the cells with a file as that set |
 | `remix.set.load` | `deck`, `set`: the identifier of a set of the library |
+| `remix.set.delete` | `set`: deletes the set from the library; the files of its samples stay |
+| `browser.remix_sets.toggle` | Shows the sets under *Remix sets* in the tree of the browser, or hides them |
 
 The snapshot holds, for each deck, the name, mode, tempo, gain, trigger mode and direction of each
 cell, the cell each slot plays and the one it waits to start, and the volume, mute, filter,
@@ -204,8 +206,17 @@ deck saved or loaded last, for the session; a deck that has neither is *Remix de
 the set that was moved or cannot be read leaves its cell empty with the error, and the rest of
 the set loads.
 
-- **Not yet:** the samples of a set as samples of the collection, a list of the sets in the
-  browser, deleting a set, export and import, and the auto-save.
+The tree of the browser lists the sets of the library under *Remix sets*, below *History*, by
+name and with the number of cells that hold a sample; the heading has a chevron that shows and
+hides them (`browser.remix_sets.toggle`), and they start hidden, since a library may keep many.
+The menu of a set, with the right button or Shift+F10, loads it into each deck of the layout,
+*Load into deck A* and on (`remix.set.load`), or deletes it after a question that names it
+(`remix.set.delete`). Deleting a set leaves the files of its samples where they are, and a deck
+whose header named it goes back to *Remix deck*. The manual drags a set onto a deck; Platter loads
+it from its menu, and a set cannot be dragged yet.
+
+- **Not yet:** the samples of a set as samples of the collection, dragging a set onto a deck,
+  export and import, and the auto-save.
 
 ## Differences
 

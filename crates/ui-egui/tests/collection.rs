@@ -2108,4 +2108,11 @@ fn a_remix_set_saved_through_the_browser_is_listed_and_read_back_for_a_deck() {
     assert_eq!((deck, set.name.as_str()), (DeckId::C, "Peak tools"));
     assert_eq!(set.cells, [cell]);
     assert!(browser.take_loaded_set().is_none());
+
+    // Deleted from its menu in the tree, the set leaves the list.
+    change(
+        &mut browser,
+        AppCommand::RemixSetDelete { set: listed[0].id },
+    );
+    assert!(collection(&browser).remix_sets.is_empty());
 }
