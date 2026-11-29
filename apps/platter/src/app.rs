@@ -1510,18 +1510,7 @@ impl PlatterApp {
             command,
             Command::ClockMidiSendToggle | Command::ClockSourceSet { .. }
         );
-        let id = command.id();
-        let effect = id.starts_with("fx.")
-            || id.starts_with("mixer.fx_assign")
-            || id.starts_with("mixer.effect");
-        // A knob is saved at exit rather than at every step of a drag.
-        let continuous = matches!(
-            id,
-            "fx.unit.dry_wet.set"
-                | "fx.slot.amount.set"
-                | "fx.single.knob.set"
-                | "mixer.effect.set"
-        );
+        let effect = crate::effects_config::saved_at_once(command.id());
         self.engine.dispatch(command)?;
         if mixer_setting {
             self.keep_mixer_settings();
@@ -1539,9 +1528,9 @@ impl PlatterApp {
                 self.save_settings();
             }
         }
-        if effect {
+        if let Some(at_once) = effect {
             self.settings.effects = crate::effects_config::kept(&self.engine.snapshot().effects);
-            if !continuous {
+            if at_once {
                 self.save_settings();
             }
         }

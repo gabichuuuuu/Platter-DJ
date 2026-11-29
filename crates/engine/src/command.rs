@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use platter_core::{Bpm, CueKind, DeckId, HotcueSlot, LoopSize, Stem, ValueError};
 use platter_dsp::crossfade::{CrossfaderCurve, CrossfaderSide};
 use platter_dsp::effects::EffectKind;
+use platter_dsp::effects::pattern::{KITS, MAX_PITCH, PATTERNS, STEPS, VOICES};
 use platter_dsp::effects::unit::{SLOTS, UnitMode};
 use platter_dsp::eq::Band;
 use platter_dsp::eq::EqModel;
@@ -524,6 +525,47 @@ pub enum Command {
     FxSingleToggle {
         unit: FxUnit,
     },
+    /// Starts the pattern player of a unit on its next step, or stops it:
+    /// `docs/behavior/pattern-player.md`.
+    FxPatternPlayToggle {
+        unit: FxUnit,
+    },
+    /// The kit of the pattern player, from 0.
+    FxPatternKitSet {
+        unit: FxUnit,
+        kit: usize,
+    },
+    /// Loads a pattern, from 0: its steps replace those of the unit.
+    FxPatternSelect {
+        unit: FxUnit,
+        pattern: usize,
+    },
+    /// Switches one step, from 0, of one voice, from 0.
+    FxPatternStepToggle {
+        unit: FxUnit,
+        voice: usize,
+        step: usize,
+    },
+    /// The level of the sounds, `0.0..=1.0`.
+    FxPatternVolumeSet {
+        unit: FxUnit,
+        level: f64,
+    },
+    /// The pitch of every voice, in semitones.
+    FxPatternPitchSet {
+        unit: FxUnit,
+        semitones: f64,
+    },
+    /// How long the sounds ring, `0.0..=1.0`.
+    FxPatternDecaySet {
+        unit: FxUnit,
+        amount: f64,
+    },
+    /// How far each kick ducks the signal the unit takes, `0.0..=1.0`.
+    FxPatternDuckSet {
+        unit: FxUnit,
+        amount: f64,
+    },
     /// Puts the channel through the unit, or takes it out.
     MixerFxAssignToggle {
         deck: DeckId,
@@ -763,7 +805,7 @@ const EQ_MODELS: &[&str] = &["smooth", "soft", "isolator", "steep"];
 const FILTER_MODELS: &[&str] = &["gentle", "steep", "ladder"];
 const UNIT: ParamSpec = number("unit", 1.0, UNITS as f64);
 const FX_SLOT: ParamSpec = number("slot", 1.0, SLOTS as f64);
-const UNIT_MODES: &[&str] = &["group", "single"];
+const UNIT_MODES: &[&str] = &["group", "single", "pattern"];
 const ROUTINGS: &[&str] = &["insert", "post_fader", "send"];
 /// The effects of a unit, and `none` for an empty place.
 pub const UNIT_EFFECTS: &[&str] = &[
@@ -1696,6 +1738,53 @@ pub const SPECS: &[CommandSpec] = &[
         id: "fx.single.toggle",
         label: "Switch the effect of single mode",
         params: &[UNIT],
+    },
+    CommandSpec {
+        id: "fx.pattern.play.toggle",
+        label: "Play the pattern",
+        params: &[UNIT],
+    },
+    CommandSpec {
+        id: "fx.pattern.kit.set",
+        label: "Choose the kit of the pattern player",
+        params: &[UNIT, number("kit", 1.0, KITS.len() as f64)],
+    },
+    CommandSpec {
+        id: "fx.pattern.select",
+        label: "Load a pattern",
+        params: &[UNIT, number("pattern", 1.0, PATTERNS.len() as f64)],
+    },
+    CommandSpec {
+        id: "fx.pattern.step.toggle",
+        label: "Switch a step of the pattern",
+        params: &[
+            UNIT,
+            number("voice", 1.0, VOICES as f64),
+            number("step", 1.0, STEPS as f64),
+        ],
+    },
+    CommandSpec {
+        id: "fx.pattern.volume.set",
+        label: "Set the volume of the pattern player",
+        params: &[UNIT, number("level", 0.0, 1.0)],
+    },
+    CommandSpec {
+        id: "fx.pattern.pitch.set",
+        label: "Set the pitch of the pattern player",
+        params: &[
+            UNIT,
+            number("semitones", -MAX_PITCH as f64, MAX_PITCH as f64),
+        ],
+    },
+    CommandSpec {
+        id: "fx.pattern.decay.set",
+        label: "Set the decay of the pattern player",
+        params: &[UNIT, number("amount", 0.0, 1.0)],
+    },
+    CommandSpec {
+        id: "fx.pattern.duck.set",
+        label: "Set the ducking of the pattern player",
+        params: &[UNIT, number("amount", 0.0, 1.0)],
     },
     CommandSpec {
         id: "mixer.fx_assign.toggle",
@@ -2823,6 +2912,36 @@ impl Command {
                 key: read.index("key", KEYS)?,
             },
             "fx.single.toggle" => Self::FxSingleToggle { unit: read.unit()? },
+            "fx.pattern.play.toggle" => Self::FxPatternPlayToggle { unit: read.unit()? },
+            "fx.pattern.kit.set" => Self::FxPatternKitSet {
+                unit: read.unit()?,
+                kit: read.index("kit", KITS.len())?,
+            },
+            "fx.pattern.select" => Self::FxPatternSelect {
+                unit: read.unit()?,
+                pattern: read.index("pattern", PATTERNS.len())?,
+            },
+            "fx.pattern.step.toggle" => Self::FxPatternStepToggle {
+                unit: read.unit()?,
+                voice: read.index("voice", VOICES)?,
+                step: read.index("step", STEPS)?,
+            },
+            "fx.pattern.volume.set" => Self::FxPatternVolumeSet {
+                unit: read.unit()?,
+                level: read.number("level")?,
+            },
+            "fx.pattern.pitch.set" => Self::FxPatternPitchSet {
+                unit: read.unit()?,
+                semitones: read.number("semitones")?,
+            },
+            "fx.pattern.decay.set" => Self::FxPatternDecaySet {
+                unit: read.unit()?,
+                amount: read.number("amount")?,
+            },
+            "fx.pattern.duck.set" => Self::FxPatternDuckSet {
+                unit: read.unit()?,
+                amount: read.number("amount")?,
+            },
             "mixer.fx_assign.toggle" => Self::MixerFxAssignToggle {
                 deck: read.deck()?,
                 unit: read.unit()?,
@@ -2952,6 +3071,14 @@ impl Command {
             Self::FxSingleKnobSet { .. } => "fx.single.knob.set",
             Self::FxSingleKeyToggle { .. } => "fx.single.key.toggle",
             Self::FxSingleToggle { .. } => "fx.single.toggle",
+            Self::FxPatternPlayToggle { .. } => "fx.pattern.play.toggle",
+            Self::FxPatternKitSet { .. } => "fx.pattern.kit.set",
+            Self::FxPatternSelect { .. } => "fx.pattern.select",
+            Self::FxPatternStepToggle { .. } => "fx.pattern.step.toggle",
+            Self::FxPatternVolumeSet { .. } => "fx.pattern.volume.set",
+            Self::FxPatternPitchSet { .. } => "fx.pattern.pitch.set",
+            Self::FxPatternDecaySet { .. } => "fx.pattern.decay.set",
+            Self::FxPatternDuckSet { .. } => "fx.pattern.duck.set",
             Self::MixerFxAssignToggle { .. } => "mixer.fx_assign.toggle",
             Self::MixerEffectSelect { .. } => "mixer.effect.select",
             Self::MixerEffectSet { .. } => "mixer.effect.set",

@@ -17,6 +17,7 @@ use platter_core::{
 };
 use platter_decode::{Container, DecodeError, DecodedAudio, Tags, decode_file};
 use platter_dsp::crossfade::{CrossfaderCurve, CrossfaderSide};
+use platter_dsp::effects::pattern::{KITS, MAX_PITCH, PATTERNS, STEPS, VOICES};
 use platter_dsp::effects::unit::Place;
 use platter_dsp::effects::{Controls, DEFAULT_AMOUNT, Effect, EffectKind};
 use platter_dsp::eq::{Band, EqModel, band_gain};
@@ -32,7 +33,7 @@ use crate::command::{
     MAX_RELEASE_MS, MAX_SEEK_SECONDS, MIN_CEILING_DB, MIN_FADE_BEATS, MIN_RELEASE_MS, MixerMode,
     MoveMode, MoveSize, SizeStep, SyncMode,
 };
-use crate::effects::{EffectControls, FxUnit, UnitControls};
+use crate::effects::{EffectControls, FxUnit, UnitControls, index_of};
 use crate::peaks::WaveformPeaks;
 use crate::recorder::{MIN_SPLIT_BYTES, Recorder, RecorderSnapshot, RecordingNames, SPLIT_BYTES};
 use crate::remix::{DecodedSample, RemixControl, RemixSnapshot, capture_sample, decode_sample};
@@ -1605,6 +1606,14 @@ impl Engine {
             | Command::MixerFxAssignToggle { .. }
             | Command::MixerEffectSelect { .. }
             | Command::MixerEffectSet { .. }) => self.dispatch_effects(effect)?,
+            pattern @ (Command::FxPatternPlayToggle { .. }
+            | Command::FxPatternKitSet { .. }
+            | Command::FxPatternSelect { .. }
+            | Command::FxPatternStepToggle { .. }
+            | Command::FxPatternVolumeSet { .. }
+            | Command::FxPatternPitchSet { .. }
+            | Command::FxPatternDecaySet { .. }
+            | Command::FxPatternDuckSet { .. }) => self.dispatch_pattern(pattern)?,
             remix @ (Command::RemixCellLoad { .. }
             | Command::RemixCellClear { .. }
             | Command::RemixCellTrigger { .. }
@@ -2080,6 +2089,60 @@ impl Engine {
                 })?;
                 self.effects.mixer[deck.index()].amount = position;
                 Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Applies a command of the pattern player of a unit: `docs/behavior/pattern-player.md`.
+    fn dispatch_pattern(&mut self, command: Command) -> Result<(), EngineError> {
+        let unit_value = |name, value: f64| ValueError::check(name, value, 0.0, 1.0);
+        // An index of a command built in code is refused as its parameter, counted from 1, is.
+        let numbered = |name, index: usize, count| index_of(name, index as f64 + 1.0, count);
+        match command {
+            Command::FxPatternPlayToggle { unit } => self.update_unit(unit, |controls| {
+                controls.values.pattern.playing = !controls.values.pattern.playing;
+            }),
+            Command::FxPatternKitSet { unit, kit } => {
+                let kit = numbered("kit", kit, KITS.len())?;
+                self.update_unit(unit, |controls| controls.values.pattern.kit = kit)
+            }
+            Command::FxPatternSelect { unit, pattern } => {
+                let pattern = numbered("pattern", pattern, PATTERNS.len())?;
+                let Some(chosen) = PATTERNS.get(pattern) else {
+                    return Ok(());
+                };
+                let steps = chosen.steps;
+                self.update_unit(unit, |controls| {
+                    controls.pattern = pattern;
+                    controls.values.pattern.steps = steps;
+                })
+            }
+            Command::FxPatternStepToggle { unit, voice, step } => {
+                let voice = numbered("voice", voice, VOICES)?;
+                let step = numbered("step", step, STEPS)?;
+                self.update_unit(unit, |controls| {
+                    if let Some(steps) = controls.values.pattern.steps.get_mut(voice) {
+                        *steps ^= 1 << step;
+                    }
+                })
+            }
+            Command::FxPatternVolumeSet { unit, level } => {
+                let level = unit_value("level", level)? as f32;
+                self.update_unit(unit, |controls| controls.values.pattern.volume = level)
+            }
+            Command::FxPatternPitchSet { unit, semitones } => {
+                let max = f64::from(MAX_PITCH);
+                let semitones = ValueError::check("semitones", semitones, -max, max)? as f32;
+                self.update_unit(unit, |controls| controls.values.pattern.pitch = semitones)
+            }
+            Command::FxPatternDecaySet { unit, amount } => {
+                let amount = unit_value("amount", amount)? as f32;
+                self.update_unit(unit, |controls| controls.values.pattern.decay = amount)
+            }
+            Command::FxPatternDuckSet { unit, amount } => {
+                let amount = unit_value("amount", amount)? as f32;
+                self.update_unit(unit, |controls| controls.values.pattern.duck = amount)
             }
             _ => Ok(()),
         }

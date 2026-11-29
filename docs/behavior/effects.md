@@ -38,7 +38,7 @@ through that unit.
   The overview counts four knobs and four keys and its legend names three of each; the
   effect reference gives each effect up to five controls.
 
-A third mode plays rhythmic patterns; it belongs to the pattern sequencer of M5.
+A third mode plays rhythmic patterns: `docs/behavior/pattern-player.md`.
 
 **Routing.** The Effects page of the preferences sets the routing of each unit:
 
@@ -104,8 +104,9 @@ or a unit is unassigned.
   its crossfader assign keys, and no mixer effect knob: its channels have no room for one. The
   mixer effect of decks A and B is turned in the four-deck layout, or by command. The
   maintainer approved this placement on its capture on 18 November 2026.
-- Each unit is in `group` or `single` mode (`fx.unit.mode.set`). A unit starts in group mode
-  with three empty slots.
+- Each unit is in `group`, `single` or `pattern` mode (`fx.unit.mode.set`), chosen in a select
+  under the title of the unit. A unit starts in group mode with three empty slots. Pattern mode
+  is the pattern player (`docs/behavior/pattern-player.md`).
 - Group mode: three slots, each with an effect (`fx.slot.effect.set`, or `none`), an amount
   from 0 to 1 (`fx.slot.amount.set`) and an on key (`fx.slot.toggle`). One dry/wet knob per
   unit, 0 to 1 (`fx.unit.dry_wet.set`).
@@ -125,7 +126,8 @@ or a unit is unassigned.
   a click or the right button opens; it keeps the values of the effect of single mode, so the
   title opens it only in single mode with an effect. Snapshots, modes, effects, values, routings, assignments and
   the effect of each mixer effect knob are kept in the settings file, under `[effects]`;
-  the on keys and the mixer effect knobs are not, so Platter starts with every effect off.
+  the on keys and the mixer effect knobs are not, so Platter starts with every effect off, nor
+  are the settings of the pattern player (`docs/behavior/pattern-player.md`).
 
 ### Assignment and routing
 
@@ -200,7 +202,6 @@ follow the tempo and the beat of the master clock (`docs/behavior/sync.md`).
   it carries what the external mixer sent, through the effects.
 - **Units 3 and 4** share the panels of units 1 and 2 through a switch in the panel header,
   as the manual shares them.
-- **No pattern mode**: it is the pattern sequencer of M5.
 - **The effects are Platter's own**, with the purpose of those in the manual and their own
   controls and ranges: the time values of the delay are in beats and include two beats, the
   reverb's second key and the bitcrusher's second key are unused, and the gater's rate stops

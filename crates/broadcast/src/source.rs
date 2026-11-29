@@ -6,14 +6,14 @@
 //! `source` unless the server says otherwise. `Ice-Public` and the metadata of the stream go as
 //! request headers; `docs/behavior/broadcasting.md` says how they were checked.
 //!
-//! The server is untrusted: its reply is read up to a bound, with a timeout, and nothing of it
-//! but the status and a cleaned reason reaches the user. The password never leaves this module
-//! but inside the `Authorization` header.
+//! The server is untrusted: its reply is read up to a bound, within a time limit, and nothing of
+//! it but the status and a cleaned reason reaches the user. The password is written into the
+//! `Authorization` header and nowhere else: no `Debug` output or error shows it.
 
 use std::fmt;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The default port of a streaming server.
 pub const DEFAULT_PORT: u16 = 8000;
@@ -35,13 +35,9 @@ impl Password {
         Self(password.into())
     }
 
-    /// The password itself, for the settings file that keeps it.
-    pub fn reveal(&self) -> &str {
+    /// The password itself, for the request that sends it.
+    pub(crate) fn reveal(&self) -> &str {
         &self.0
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
     }
 }
 
@@ -106,8 +102,10 @@ pub enum SourceError {
     Refused { status: u16, reason: String },
     /// The server replied with something that is not HTTP.
     BadReply,
-    /// The connection was lost while the stream went up.
+    /// The connection was lost once the server had been reached.
     Lost(String),
+    /// The broadcast was stopped before the server took the stream.
+    Cancelled,
 }
 
 impl fmt::Display for SourceError {
@@ -126,6 +124,7 @@ impl fmt::Display for SourceError {
             }
             Self::BadReply => f.write_str("the server gave a reply Platter does not understand"),
             Self::Lost(reason) => write!(f, "the connection to the server was lost: {reason}"),
+            Self::Cancelled => f.write_str("the broadcast was stopped before it started"),
         }
     }
 }
@@ -140,10 +139,17 @@ pub struct Source {
 
 impl Source {
     /// Connects to `server`, sends the request and waits for the server to take the stream.
-    /// `timeout` bounds the connection to each address, the reply and, later, each write.
-    pub fn connect(server: &Server, timeout: Duration) -> Result<Self, SourceError> {
+    /// `timeout` bounds the connection to each address, the whole reply and, later, each
+    /// write. `cancelled` is asked once connected, before the request goes out, and once the
+    /// server has answered: a stop pressed in the meantime ends the attempt there.
+    pub fn connect(
+        server: &Server,
+        timeout: Duration,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self, SourceError> {
         let request = request(server)?;
-        let addresses: Vec<SocketAddr> = (server.host.as_str(), server.port)
+        // The address the request was checked with, without the spaces around it.
+        let addresses: Vec<SocketAddr> = (server.host.trim(), server.port)
             .to_socket_addrs()
             .map_err(|_| SourceError::UnknownHost)?
             .collect();
@@ -159,27 +165,26 @@ impl Source {
             }
         }
         let mut socket = socket.ok_or(last)?;
-        let setup = |error: io::Error| connect_error(&error);
-        socket.set_read_timeout(Some(timeout)).map_err(setup)?;
+        if cancelled() {
+            return Err(SourceError::Cancelled);
+        }
+        let setup = |error: io::Error| lost_error(&error);
         socket.set_write_timeout(Some(timeout)).map_err(setup)?;
         socket.set_nodelay(true).map_err(setup)?;
-        socket
-            .write_all(request.as_bytes())
-            .map_err(|error| connect_error(&error))?;
-        let head = read_head(&mut socket)?;
+        socket.write_all(request.as_bytes()).map_err(setup)?;
+        let head = read_head(&mut socket, Instant::now() + timeout)?;
         accepted(&head)?;
+        if cancelled() {
+            return Err(SourceError::Cancelled);
+        }
         Ok(Self { socket, sent: 0 })
     }
 
     /// Sends bytes of the stream.
     pub fn send(&mut self, bytes: &[u8]) -> Result<(), SourceError> {
-        self.socket.write_all(bytes).map_err(|error| {
-            if matches!(error.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) {
-                SourceError::TimedOut
-            } else {
-                SourceError::Lost(error.kind().to_string())
-            }
-        })?;
+        self.socket
+            .write_all(bytes)
+            .map_err(|error| lost_error(&error))?;
         self.sent = self.sent.saturating_add(bytes.len() as u64);
         Ok(())
     }
@@ -190,10 +195,19 @@ impl Source {
     }
 }
 
+/// An error of opening the connection: the server could not be reached.
 fn connect_error(error: &io::Error) -> SourceError {
     match error.kind() {
         ErrorKind::TimedOut | ErrorKind::WouldBlock => SourceError::TimedOut,
         kind => SourceError::Connect(kind.to_string()),
+    }
+}
+
+/// An error of a connection that is open: the server was reached.
+fn lost_error(error: &io::Error) -> SourceError {
+    match error.kind() {
+        ErrorKind::TimedOut | ErrorKind::WouldBlock => SourceError::TimedOut,
+        kind => SourceError::Lost(kind.to_string()),
     }
 }
 
@@ -276,16 +290,24 @@ fn header_value(text: &str) -> String {
         .to_owned()
 }
 
-/// Reads the head of the reply, up to its blank line, within [`MAX_REPLY`] bytes.
-fn read_head(socket: &mut impl Read) -> Result<Vec<u8>, SourceError> {
+/// Reads the head of the reply, up to its blank line, within [`MAX_REPLY`] bytes and before
+/// `deadline`: a server that answers a byte at a time cannot hold the attempt longer.
+fn read_head(socket: &mut TcpStream, deadline: Instant) -> Result<Vec<u8>, SourceError> {
     let mut head = Vec::with_capacity(256);
     let mut buffer = [0u8; 512];
     loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(SourceError::TimedOut);
+        }
+        socket
+            .set_read_timeout(Some(left))
+            .map_err(|error| lost_error(&error))?;
         let read = match socket.read(&mut buffer) {
             Ok(0) => return Err(SourceError::BadReply),
             Ok(read) => read,
             Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-            Err(error) => return Err(connect_error(&error)),
+            Err(error) => return Err(lost_error(&error)),
         };
         head.extend_from_slice(&buffer[..read]);
         if let Some(end) = find(&head, b"\r\n\r\n") {
@@ -457,26 +479,56 @@ mod tests {
         );
         assert_eq!(accepted(b"ICY 200 OK"), Err(SourceError::BadReply));
         assert_eq!(accepted(b"HTTP/1.1 abc"), Err(SourceError::BadReply));
-        // A reason with control characters and no end is cleaned and cut.
-        let long = format!("HTTP/1.1 500 {}\u{7}", "x".repeat(500));
+        // Control characters and letters outside ASCII are left out of a reason, which is cut.
+        assert_eq!(
+            accepted("HTTP/1.1 403 Mount\u{7}point in\u{1b} use \u{e9}".as_bytes()),
+            Err(SourceError::Refused {
+                status: 403,
+                reason: "Mountpoint in use".to_owned()
+            })
+        );
+        let long = format!("HTTP/1.1 500 {}", "x".repeat(500));
         let Err(SourceError::Refused { reason, .. }) = accepted(long.as_bytes()) else {
             panic!("refused");
         };
         assert_eq!(reason.len(), MAX_REASON);
     }
 
+    /// The near end of a connection on the loopback interface whose far end sends `reply`.
+    fn replying(reply: Vec<u8>) -> TcpStream {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let far = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let _ = socket.write_all(&reply);
+        });
+        let socket = TcpStream::connect(address).unwrap();
+        far.join().unwrap();
+        socket
+    }
+
     #[test]
     fn a_reply_without_an_end_is_not_read_for_ever() {
-        let endless = vec![b'x'; MAX_REPLY * 2];
+        let deadline = || Instant::now() + Duration::from_secs(5);
+        let mut endless = replying(vec![b'x'; MAX_REPLY * 2]);
         assert_eq!(
-            read_head(&mut endless.as_slice()),
+            read_head(&mut endless, deadline()),
             Err(SourceError::BadReply)
         );
-        let short: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\nrest";
+        let mut short = replying(b"HTTP/1.1 100 Continue\r\n\r\nrest".to_vec());
         assert_eq!(
-            read_head(&mut &*short).unwrap_or_default(),
+            read_head(&mut short, deadline()).unwrap_or_default(),
             b"HTTP/1.1 100 Continue"
         );
+    }
+
+    #[test]
+    fn an_error_once_connected_says_the_connection_was_lost() {
+        let reset = io::Error::from(ErrorKind::ConnectionReset);
+        assert!(matches!(lost_error(&reset), SourceError::Lost(_)));
+        assert!(matches!(connect_error(&reset), SourceError::Connect(_)));
+        let late = io::Error::from(ErrorKind::TimedOut);
+        assert_eq!(lost_error(&late), SourceError::TimedOut);
     }
 
     #[test]

@@ -95,8 +95,9 @@ until it is done and its result is written in the note or the decision it names:
   switched while the music plays (`docs/decisions/0034-maximiser.md`); a set recorded by the mix
   recorder, played back, and a recording through a change of device
   (`docs/behavior/recording.md`); the cells of a remix deck with real samples, their start on the
-  beat and the change from one to another (`docs/behavior/remix-deck.md`). Until then the README
-  says nobody has listened to them.
+  beat and the change from one to another (`docs/behavior/remix-deck.md`); the sounds of the
+  pattern player, their ducking of a track and a change of kit or pattern while it plays
+  (`docs/behavior/pattern-player.md`). Until then the README says nobody has listened to them.
 - **An audio device with four outputs.** The beat tick and the metronome in the headphones
   against a real track (`docs/behavior/beatgrid.md`, `docs/behavior/sync.md`), and external
   mixer mode feeding a hardware mixer (`docs/behavior/external-mixer.md`).
@@ -144,9 +145,13 @@ Where it stands:
   (`docs/behavior/remix-deck.md`, `docs/decisions/0042-remix-deck.md`, `RemixGrid` in
   `docs/design/DESIGN.md`). Still to do: key lock, filter, effect send and cue per slot; saving a
   set; capture from the loop recorder.
-- **Waiting for a decision of the maintainer.** The pattern sequencer and its own sounds, and the
-  auxiliary knob and the keys of the MIDI clock, which `docs/design/`
-  does not draw yet.
+- **Pattern player, done.** A mode of an effect unit with four kits of synthesised sounds, eight
+  patterns, sixteen steps for each voice, pitch, decay and ducking by the kick, in time with the
+  master clock (`docs/behavior/pattern-player.md`, `EffectUnit` in `docs/design/DESIGN.md`).
+  Its settings are not kept between sessions, and its panel and sounds wait for the review of the
+  maintainer.
+- **Waiting for a decision of the maintainer.** The auxiliary knob and the keys of the MIDI
+  clock, which `docs/design/` does not draw yet.
 - **HID controllers, in progress.** Mappings name the bits, bytes and words of the reports of a
   HID device, and Platter lists the HID devices and reads their reports on a thread of their own
   (`docs/behavior/hid-controllers.md`, `docs/decisions/0044-hid-devices.md`). Still to do:
