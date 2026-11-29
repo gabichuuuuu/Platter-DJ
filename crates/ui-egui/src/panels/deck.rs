@@ -234,14 +234,17 @@ fn set_drop(cx: &mut Cx<'_>, rect: Rect, deck: DeckId) {
     let drop = cx
         .ui
         .interact(rect, id(("deck-set-drop", deck.index())), Sense::hover());
-    if drop.dnd_hover_payload::<RemixSetId>().is_some() {
-        cx.painter().rect_stroke(
-            rect,
-            CornerRadius::ZERO,
-            paint::hairline(theme, theme.tokens.color.text_primary),
-            StrokeKind::Inside,
-        );
+    // egui takes whatever is carried before it checks its type, so a track carried onto the deck
+    // would be lost to the drop of a track if this asked for a set without one held.
+    if drop.dnd_hover_payload::<RemixSetId>().is_none() {
+        return;
     }
+    cx.painter().rect_stroke(
+        rect,
+        CornerRadius::ZERO,
+        paint::hairline(theme, theme.tokens.color.text_primary),
+        StrokeKind::Inside,
+    );
     if let Some(set) = drop.dnd_release_payload::<RemixSetId>() {
         cx.out.emit(AppCommand::RemixSetLoad { deck, set: *set });
     }
