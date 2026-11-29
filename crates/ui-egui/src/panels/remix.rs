@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use egui::{
     Align2, Color32, CornerRadius, Id, Key, Pos2, Rect, Role, Sense, StrokeKind, WidgetInfo,
 };
-use platter_core::DeckId;
+use platter_core::{Bpm, DeckId};
 use platter_engine::{
     CellId, CellInfo, CellMode, Command, MAX_CELL_GRID_MS, MAX_CELL_PITCH, REMIX_QUANTIZE_BEATS,
     RemixSnapshot,
@@ -46,6 +46,10 @@ const MAX_CELL_HEIGHT: f32 = 44.0;
 /// Milliseconds the grid of a cell moves by from its menu. The manual gives no step; 10 ms is
 /// finer than a sixteenth at any tempo a DJ plays.
 const GRID_STEP_MS: f64 = 10.0;
+/// Beats per minute the tempo of a cell moves by from its menu. The manual gives the tempo minor
+/// steps and no size. A tempo a tenth off drifts less than a sixteenth in 64 bars at 125 BPM
+/// (0.1 / 125 x 256 beats = 0.2 beat), and a menu cannot offer the hundredths a typed value would.
+const TEMPO_STEP_BPM: f64 = 0.1;
 const BADGE: f32 = 22.0;
 const TITLE_HEIGHT: f32 = 18.0;
 const TAG_WIDTH: f32 = 46.0;
@@ -768,6 +772,7 @@ fn cell_menu(
             .collect()
         })
         .unwrap_or_default();
+    let tempos = info.map(|info| tempos(info, texts)).unwrap_or_default();
     let mut items: Vec<Item<'_>> = Vec::new();
     if let Some(info) = info {
         let (mode, mode_label) = match info.mode {
@@ -820,6 +825,20 @@ fn cell_menu(
                 action: Some(Command::RemixCellGridSet { deck, at, ms: *ms }.into()),
             });
         }
+        for (bpm, label) in &tempos {
+            let command = match bpm {
+                Some(bpm) => Command::RemixCellBpmSet {
+                    deck,
+                    at,
+                    bpm: *bpm,
+                },
+                None => Command::RemixCellBpmClear { deck, at },
+            };
+            items.push(Item {
+                label,
+                action: Some(command.into()),
+            });
+        }
     }
     items.extend(captures.iter().map(|(from, label)| {
         Item {
@@ -855,6 +874,29 @@ fn cell_menu(
     if !outcome.open {
         cx.ui.ctx().data_mut(|data| data.remove::<Pos2>(menu_id));
     }
+}
+
+/// The tempo of a cell a step faster and slower, within the range, and its own speed; a cell
+/// that plays at its own speed has no tempo to step from.
+fn tempos(info: &CellInfo, texts: &crate::i18n::Texts) -> Vec<(Option<Bpm>, String)> {
+    let Some(bpm) = info.bpm else {
+        return Vec::new();
+    };
+    let mut tempos: Vec<(Option<Bpm>, String)> = [
+        (TEMPO_STEP_BPM, "remix.tempo_up"),
+        (-TEMPO_STEP_BPM, "remix.tempo_down"),
+    ]
+    .into_iter()
+    .filter_map(|(step, key)| {
+        let to = Bpm::new(((bpm.value() + step) * 100.0).round() / 100.0).ok()?;
+        Some((
+            Some(to),
+            texts.format(key, &[("bpm", &format::bpm(to.value()))]),
+        ))
+    })
+    .collect();
+    tempos.push((None, texts.get("remix.own_speed").to_owned()));
+    tempos
 }
 
 /// Mute, punch and Stop; the effect send, the cue, key lock and the filter bar; the volume

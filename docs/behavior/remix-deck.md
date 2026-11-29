@@ -292,8 +292,11 @@ Platter they stay on the deck, as the DJ left them, until a save by hand.
   beat lands on the beat; when it is negative a loop starts that far before its end and goes round,
   and a one-shot, which cannot start before its sample, starts at its beginning. Reversed, the
   same place is counted from the end. Under punch the place counts the run from there. The tempo
-  of a cell is set by `remix.cell.bpm.set`, any tempo from 20 to 400, with no control
-  on the screen yet. A set keeps the grid.
+  of a cell is set by `remix.cell.bpm.set`, any tempo from 20 to 400, and the menu of a cell
+  with a tempo moves it a tenth of a beat per minute up or down, or plays it at its own speed
+  (`remix.cell.bpm.clear`): a tempo a tenth off drifts less than a sixteenth in 64 bars at 125
+  BPM. A cell at its own speed has no tempo for the menu to step from; its tempo comes back with
+  `remix.cell.bpm.set` or a new load. A set keeps the grid and the tempo.
 - **Not yet:** colours. A capture is
   chosen in the menu of the cell, where the manual drags the title of the deck onto the cell. The grid is empty when Platter starts and the type of a remix deck is
   not kept in the settings: it starts as a track deck. A restart of the engine, on a change of
