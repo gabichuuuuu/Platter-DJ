@@ -643,6 +643,9 @@ pub enum Command {
     RecorderToggle,
     /// Closes the file of the recording and goes on in a new one, without losing a frame.
     RecorderCut,
+    /// Starts sending the mix to the server set for the broadcast, or stops it:
+    /// `docs/behavior/broadcasting.md`.
+    BroadcastToggle,
     /// The mix recorder records the internal mix, or the input routed to the recorders.
     RecorderSourceSet {
         external: bool,
@@ -1891,6 +1894,11 @@ pub const SPECS: &[CommandSpec] = &[
         params: &[],
     },
     CommandSpec {
+        id: "broadcast.toggle",
+        label: "Broadcast the mix",
+        params: &[],
+    },
+    CommandSpec {
         id: "loop_recorder.record",
         label: "Record a loop or overdub it",
         params: &[],
@@ -2456,6 +2464,7 @@ impl Command {
             "global.fade_markers.toggle" => Self::GlobalFadeMarkersToggle,
             "recorder.toggle" => Self::RecorderToggle,
             "recorder.cut" => Self::RecorderCut,
+            "broadcast.toggle" => Self::BroadcastToggle,
             "recorder.source.set" => Self::RecorderSourceSet {
                 external: match read.text("source")? {
                     "internal" => false,
@@ -2977,6 +2986,7 @@ impl Command {
             Self::GlobalQuantizeToggle => "global.quantize.toggle",
             Self::RecorderToggle => "recorder.toggle",
             Self::RecorderCut => "recorder.cut",
+            Self::BroadcastToggle => "broadcast.toggle",
             Self::RecorderSourceSet { .. } => "recorder.source.set",
             Self::LoopRecorderRecord => "loop_recorder.record",
             Self::LoopRecorderPlay => "loop_recorder.play",

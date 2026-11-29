@@ -1,8 +1,8 @@
 # Broadcasting
 
 Broadcasting sends the mix, as it plays, to a streaming server the user runs or rents, from
-which listeners hear it over the internet. This note covers what the stream holds; sending it
-to a server comes with the next part of the work.
+which listeners hear it over the internet. This note covers what the stream holds and how it
+reaches the server; its settings page and the Broadcast key come with the next part of the work.
 
 ## What the public manual says
 
@@ -31,14 +31,39 @@ to a server comes with the next part of the work.
   48 kHz with a windowed sinc that keeps its state from one block to the next. The pre-skip of
   the stream counts the delay of the resampler and of the encoder, and its last granule position
   ends it where the mix ended, so a player plays neither the delay nor the padding.
-- **The bitrate.** 64, 96, 128, 192 or 256 kilobits per second, stereo.
+- **The bitrate.** 64, 96, 128, 192 or 256 kilobits per second, stereo; 128 by default.
+- **The connection.** `broadcast.toggle` starts a broadcast to the server set for it and,
+  pressed again, stops it. The stream goes to an Icecast server, 2.4 or later, with the source
+  protocol its documentation describes: one HTTP/1.1 `PUT` to the mount, with Basic
+  authentication, `Content-Type: audio/ogg`, `Expect: 100-continue` and the metadata as
+  `Ice-Name`, `Ice-Description`, `Ice-Genre`, `Ice-Url` and `Ice-Public` headers
+  (`docs/decisions/0047-broadcast-connection.md`). The settings are the address of the server,
+  its port (8000 by default), the mount (`/platter.opus` by default), the user (`source` by
+  default), the password, the bitrate, the name, description, genre and address of the stream,
+  and whether a public directory may list it (off by default).
+- **The states.** Off; connecting, from the press until the server takes the stream; on air.
+  The mix goes up only once the server has taken the stream, so the wait leaves nothing stale.
+  The snapshot gives the time on air, the frames the connection could not take in time and the
+  bytes sent.
+- **The source.** The broadcast always takes the internal mix, after the limiter, whatever the
+  mix recorder records.
+- **A failure.** A connection that cannot start, or is lost, turns the broadcast off and says
+  why: the server was not found or cannot be reached, did not answer within ten seconds,
+  refused the user or the password, refused the stream with its status and reason, or the
+  connection was lost. Platter does not connect again by itself.
+- **The queue.** Four seconds of the mix wait for a slow connection; a frame that finds the
+  queue full is dropped and counted, and the audio never waits for the network.
 
 ## Differences
 
 - **Opus only.** The manual leaves the formats open; Platter codes Opus, a royalty-free codec
   that the servers and the browsers of today play. MP3 is left out: its free encoder is under the
   LGPL, which Platter does not link (`docs/decisions/0046-broadcast-encoding.md`).
-- **Not yet:** the connection to the server, its settings, the Broadcast key and the metadata.
+- **No proxy and no TLS.** The manual lists a proxy; Platter connects directly and in plain
+  TCP for now (`docs/decisions/0047-broadcast-connection.md`).
+- **No reconnection.** The manual does not say what happens when the connection is lost;
+  Platter stops and says why rather than opening a connection nobody asked for at that moment.
+- **Not yet:** the settings page and the Broadcast key.
 
 ## Edge cases
 
@@ -47,10 +72,23 @@ to a server comes with the next part of the work.
 - A tone above 24 kHz of a mix at 96 kHz is removed, not folded back.
 - The end of the stream is padded with silence to a whole packet; the last granule position
   leaves the padding out.
+- A setting that cannot be sent is refused before any connection: an empty address or one with
+  a scheme or a slash, port 0, a mount that does not start with a slash or holds a space, `?`,
+  `#` or `%`, a user with a colon, a password with a control character. Line ends in the
+  metadata are left out, so no text can add a header.
+- The reply of the server is read up to 8 KiB; one without an end, or that is not HTTP, is a
+  reply Platter does not understand.
+- The password appears in no snapshot, event, log or `Debug` output.
+- A stop pressed while the server answers wins: the broadcast stays off.
+- Changing the rate of the audio device ends a broadcast on air; its settings stay.
 
 ## Tests
 
 `cargo test -p platter-broadcast`: the pages are read back with a CRC computed apart from the
 writer, the headers are checked field by field, and the packets are decoded with libopus to a
 sine of the right frequency, level, phase between the channels and length, from 44.1, 48 and
-96 kHz. Synthesised signals only; nothing was listened to.
+96 kHz. The request and the reply are checked against a stand-in server on the loopback
+interface. `cargo test -p platter-engine --test broadcast --test realtime_memory`: the engine
+on air, a refusal and the audio thread free of allocations. A black-box run against Icecast
+2.5.0 on the loopback interface is in `docs/decisions/0047-broadcast-connection.md`. Synthesised
+signals only; nothing was listened to, and no server on the internet was tried.

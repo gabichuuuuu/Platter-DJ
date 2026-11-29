@@ -2481,6 +2481,7 @@ version = "0.8.0"
 dependencies = [
  "audio_thread_priority",
  "platter-analysis",
+ "platter-broadcast",
  "platter-core",
  "platter-decode",
  "platter-dsp",

@@ -24,6 +24,7 @@ use platter_dsp::filter::FilterModel;
 use platter_dsp::stretch::Stretch;
 
 use crate::analyser::{Analyser, PlatterAnalyser, TrackAnalysis};
+use crate::broadcast::{BroadcastSettings, BroadcastSnapshot, Broadcaster, offered};
 use crate::command::{
     CROSSFADER_STEP, ClockMode, Command, CrossfaderDirection, CueStep, Direction, MAX_BPM_STEP,
     MAX_CEILING_DB, MAX_CELL_GAIN_DB, MAX_CHANNEL_GAIN_DB, MAX_DRIVE_DB, MAX_FADE_BEATS,
@@ -101,6 +102,11 @@ pub enum Event {
     RecordingFailed {
         message: String,
     },
+    /// The broadcast could not start, or stopped by itself, for this reason:
+    /// `docs/behavior/broadcasting.md`.
+    BroadcastFailed {
+        message: String,
+    },
 }
 
 #[derive(Debug)]
@@ -118,6 +124,8 @@ pub enum EngineError {
     ExternalMixer,
     /// The deck to capture from has no track, or neither a loop nor a tempo to size one.
     NothingToCapture,
+    /// Nothing says which server the broadcast goes to.
+    NoBroadcastServer,
 }
 
 impl fmt::Display for EngineError {
@@ -133,6 +141,7 @@ impl fmt::Display for EngineError {
             Self::NothingToCapture => {
                 f.write_str("the deck has no track, or neither a loop nor a tempo to capture")
             }
+            Self::NoBroadcastServer => f.write_str("no server is set for the broadcast"),
         }
     }
 }
@@ -445,6 +454,7 @@ pub struct Snapshot {
     pub recorder: RecorderSnapshot,
     pub loop_recorder: LoopRecorderSnapshot,
     pub input: InputSnapshot,
+    pub broadcast: BroadcastSnapshot,
 }
 
 /// What the processor reads of the input device: `docs/behavior/live-input.md`.
@@ -683,6 +693,7 @@ pub struct Engine {
     stem_recall: Option<StemRecall>,
     recorder: Recorder,
     loop_recorder: LoopControls,
+    broadcaster: Broadcaster,
     rate: SampleRate,
 }
 
@@ -809,6 +820,20 @@ impl Engine {
         self.recorder.split_bytes = bytes.clamp(MIN_SPLIT_BYTES, SPLIT_BYTES);
     }
 
+    /// Sets the server the broadcast goes to and its bitrate, one of
+    /// [`platter_broadcast::BITRATES`]: `docs/behavior/broadcasting.md`. A broadcast on air
+    /// keeps the settings it started with.
+    pub fn set_broadcast(&mut self, settings: BroadcastSettings) -> Result<(), EngineError> {
+        if !offered(settings.kbps) {
+            return Err(EngineError::Value(ValueError::UnknownChoice {
+                name: "bitrate",
+                expected: "64, 96, 128, 192, 256",
+            }));
+        }
+        self.broadcaster.settings = Some(settings);
+        Ok(())
+    }
+
     /// Sets the share of the loop an overdub takes away on each pass, 0 to 1:
     /// `docs/behavior/recording.md`, *Loop recorder*.
     pub fn set_loop_decay(&mut self, decay: f64) -> Result<(), EngineError> {
@@ -836,7 +861,8 @@ impl Engine {
 
     /// As [`Self::new`], with another analysis of the loaded tracks.
     pub fn with_analyser(rate: SampleRate, analyser: Arc<dyn Analyser>) -> (Self, Processor) {
-        let (ends, recorded, processor) = rt::channel(rate);
+        let (mut ends, recorded, processor) = rt::channel(rate);
+        let broadcast = ends.broadcast.take();
         let (load_reports, finished_loads) = channel();
         let engine = Self {
             ends,
@@ -867,6 +893,7 @@ impl Engine {
             stem_recall: None,
             recorder: Recorder::new(recorded),
             loop_recorder: LoopControls::default(),
+            broadcaster: Broadcaster::new(broadcast),
             rate,
         };
         let mut engine = engine;
@@ -893,6 +920,8 @@ impl Engine {
             external: previous.recorder.external,
         });
         engine.recorder.external = previous.recorder.external;
+        // Nor is a broadcast: it ends with the engine; where it goes is kept.
+        engine.broadcaster.settings = previous.broadcaster.settings.clone();
         // The loop is lost with the engine; its settings are not.
         for command in previous.loop_recorder.as_commands() {
             let _ = engine.send(command);
@@ -1314,6 +1343,9 @@ impl Engine {
                 self.send(RtCommand::RecorderSource { external })?;
                 self.recorder.external = external;
                 return Ok(());
+            }
+            Command::BroadcastToggle => {
+                return self.broadcaster.toggle(self.rate, &mut self.ends.commands);
             }
             Command::RecorderCut => {
                 self.recorder.cut();
@@ -2382,6 +2414,7 @@ impl Engine {
         let dropped = self.ends.shared.recorder_dropped.get();
         self.recorder
             .poll(&mut self.ends.commands, dropped, &mut events);
+        self.broadcaster.poll(&mut self.ends.commands, &mut events);
         events
     }
 
@@ -2677,6 +2710,7 @@ impl Engine {
             limiter_gain: shared.limiter_gain.get(),
             maximiser_gain: shared.maximiser_gain.get(),
             recorder: self.recorder.snapshot(shared, self.rate),
+            broadcast: self.broadcaster.snapshot(shared, self.rate),
             loop_recorder: LoopRecorderSnapshot {
                 phase: LoopPhase::from_code(u8::try_from(shared.loop_phase.get()).unwrap_or(0)),
                 bars: self.loop_recorder.bars,

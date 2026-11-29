@@ -152,9 +152,10 @@ Where it stands:
   (`docs/behavior/hid-controllers.md`, `docs/decisions/0044-hid-devices.md`). Still to do:
   choosing a HID device in the controller manager, learn mode and output to the device.
 - **Broadcasting, in progress.** The mix coded as Opus in Ogg at 48 kHz, resampled from the rate
-  of the device (`docs/behavior/broadcasting.md`, `docs/decisions/0046-broadcast-encoding.md`).
-  Still to do: the connection to the server, which the user starts, its settings and the
-  Broadcast key.
+  of the device, and sent to an Icecast server by the `broadcast.toggle` command, on a worker
+  thread of its own (`docs/behavior/broadcasting.md`, `docs/decisions/0046-broadcast-encoding.md`,
+  `docs/decisions/0047-broadcast-connection.md`). Still to do: its settings page and the
+  Broadcast key; a proxy and TLS wait for a decision of the maintainer.
 
 ### After M5
 

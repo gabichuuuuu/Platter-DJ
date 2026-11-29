@@ -7,6 +7,7 @@
 //! mix recorder writes the master into files on a worker thread of its own.
 
 mod analyser;
+mod broadcast;
 pub mod command;
 mod control;
 pub mod effects;
@@ -26,6 +27,9 @@ pub use analyser::{
     AUTOGAIN_LUFS, AnalysedTempo, Analyser, MAX_AUTOGAIN_DB, PlatterAnalyser, SharedRange,
     TrackAnalysis, analyse_file,
 };
+pub use broadcast::{
+    BROADCAST_TIMEOUT, BroadcastSettings, BroadcastSnapshot, BroadcastState, DEFAULT_KBPS,
+};
 pub use command::{
     BpmScale, CROSSFADER_STEP, ClockMode, Command, CommandError, CrossfaderDirection, CueStep,
     Direction, LOOP_SOURCES, MAX_CEILING_DB, MAX_CELL_GAIN_DB, MAX_DRIVE_DB, MAX_FADE_BEATS,
@@ -40,6 +44,7 @@ pub use control::{
 pub use effects::{EffectControls, FxRouting, FxUnit, MixerEffectControls, UnitControls};
 pub use peaks::WaveformPeaks;
 pub use platter_analysis::{Key, Mode, TempoRange, Transposed};
+pub use platter_broadcast::{BITRATES, DEFAULT_PORT, DEFAULT_USER, Password, Server, StreamInfo};
 pub use platter_dsp::crossfade::{CrossfaderCurve, CrossfaderSide};
 pub use platter_dsp::effects::unit::{UnitMode, UnitValues};
 pub use platter_dsp::effects::{Controls, EffectKind};

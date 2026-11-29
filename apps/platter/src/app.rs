@@ -2052,6 +2052,9 @@ impl PlatterApp {
                 event @ (Event::Recorded { .. } | Event::RecordingFailed { .. }) => {
                     self.log_recording(&event);
                 }
+                Event::BroadcastFailed { message } => {
+                    self.log(Level::Warning, &format!("broadcast: {message}"));
+                }
             }
         }
         self.browser.poll();
