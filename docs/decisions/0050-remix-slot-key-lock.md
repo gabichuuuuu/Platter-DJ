@@ -62,7 +62,12 @@ features of the workspace, release build, Windows x64, 48 kHz, on synthesised si
   `with_key_lock_a_slot_keeps_the_pitch_of_a_loop_played_faster`: a loop of a 440 Hz sine of 1 s
   at 100 BPM on a clock at 120 BPM plays at 528 Hz without key lock and at 440 Hz with it, with
   less than 0.05 of 528 Hz left, across two ends of the loop with no step larger than the sine's.
-  The workers run pumped between blocks, as in the other tests of key lock.
+  The workers run pumped between blocks, as in the other tests of key lock. Measured over the
+  whole two seconds at once, the correlation with 440 Hz falls to 0.107, the same whether key lock
+  was on when the cell started or turned on while it played
+  (`key_lock_turned_on_under_a_cell_that_plays_takes_that_cell`): it fits a steady offset of
+  about 0.4 Hz in what the stretch plays, which a window of 0.2 to 0.5 s does not see, and no
+  window shows 528 Hz. The tests measure in those shorter windows.
 - The cost on the audio thread is that of ADR 0039: four stem decks with key lock, the same count
   of stretches, left 10 to 11 % of the audio thread on average. Not measured again with remix
   decks; nobody has listened to a slot with key lock.
