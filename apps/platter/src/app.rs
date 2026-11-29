@@ -266,6 +266,8 @@ pub struct PlatterApp {
     keeping: Keeping,
     /// The music folder the Library page shows.
     music_folder: Option<usize>,
+    /// The set each deck saved or loaded last, by name, and its auto-save.
+    remix_sets: [(Option<String>, crate::remix_sets::AutoSave); DeckId::COUNT],
     /// What the library still does at start; `None` once it is done.
     starting: Option<Starting>,
     /// What the window shares with the analysis of the collection in the background.
@@ -413,6 +415,7 @@ impl PlatterApp {
             background,
             background_reports,
             music_folder: None,
+            remix_sets: Default::default(),
             starting: None,
             backup_failure,
         };
@@ -1903,6 +1906,10 @@ impl PlatterApp {
                 self.settings.import_at_start = !self.settings.import_at_start;
                 self.save_settings();
             }
+            AppCommand::RemixSetAutoSaveToggle => {
+                self.settings.remix_auto_save = !self.settings.remix_auto_save;
+                self.save_settings();
+            }
             AppCommand::CheckAtStartToggle => {
                 self.settings.check_at_start = !self.settings.check_at_start;
                 self.save_settings();
@@ -2110,6 +2117,9 @@ impl PlatterApp {
                 ),
             );
         }
+        let (named, auto) = &mut self.remix_sets[deck.index()];
+        *named = Some(name.to_owned());
+        auto.saved(kept.cells.clone());
         self.browser.save_remix_set(name.to_owned(), kept.cells);
     }
 
@@ -2118,6 +2128,33 @@ impl PlatterApp {
         for command in crate::remix_sets::load_commands(deck, set) {
             self.dispatch(Action::Engine(command));
         }
+        let (named, auto) = &mut self.remix_sets[deck.index()];
+        *named = Some(set.name.clone());
+        auto.loaded();
+    }
+
+    /// Saves again the set of each remix deck whose cells changed, while the preference asks
+    /// for it.
+    fn auto_save_remix_sets(&mut self) {
+        if !self.settings.remix_auto_save {
+            return;
+        }
+        let now = Instant::now();
+        let snapshot = self.engine.snapshot();
+        for deck in DeckId::ALL {
+            let (named, auto) = &mut self.remix_sets[deck.index()];
+            let state = &snapshot.decks[deck.index()];
+            let Some(name) = named.as_ref() else {
+                continue;
+            };
+            if state.controls.kind != DeckKind::Remix {
+                continue;
+            }
+            let kept = crate::remix_sets::kept_cells(&state.remix);
+            if let Some(cells) = auto.observe(&kept, now) {
+                self.browser.save_remix_set(name.clone(), cells);
+            }
+        }
     }
 
     /// Takes in what happened in the background since the last frame.
@@ -2125,6 +2162,7 @@ impl PlatterApp {
         if let Some((deck, set)) = self.browser.take_loaded_set() {
             self.load_remix_set(deck, &set);
         }
+        self.auto_save_remix_sets();
         for why in self.browser.take_unwritten() {
             self.log(Level::Warning, &format!("cannot write the tags of {why}"));
         }
@@ -2401,6 +2439,7 @@ impl PlatterApp {
             music_folders: self.settings.music_folders.clone(),
             music_folder: self.music_folder,
             import_at_start: self.settings.import_at_start,
+            remix_auto_save: self.settings.remix_auto_save,
             check_at_start: self.settings.check_at_start,
             controllers: self.manager_view(),
             tag_writing: self.settings.tag_writing,

@@ -2718,6 +2718,18 @@ fn remix_page(cx: &mut Cx<'_>, page: Rect, view: &View<'_>) {
             action: Command::RemixAutogainToggle.into(),
         },
     );
+    let top = section(cx, page, top + 120.0, "settings.remix_sets_section");
+    switch(
+        cx,
+        page,
+        top,
+        Switch {
+            name: "settings.remix_auto_save",
+            help: "settings.remix_auto_save_help",
+            on: view.settings.remix_auto_save,
+            action: AppCommand::RemixSetAutoSaveToggle.into(),
+        },
+    );
 }
 
 struct Switch {

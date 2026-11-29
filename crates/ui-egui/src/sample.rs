@@ -530,6 +530,7 @@ fn settings() -> SettingsView {
         music_folders: vec![PathBuf::from(FOLDER), PathBuf::from("Music/Promos")],
         music_folder: Some(0),
         import_at_start: true,
+        remix_auto_save: false,
         check_at_start: false,
         tag_writing: TagWriting::default(),
         controllers: controllers(),

@@ -1,6 +1,8 @@
 //! What a remix set keeps of a remix deck and the commands that give it back:
 //! `docs/behavior/remix-deck.md`, *Remix sets*.
 
+use std::time::{Duration, Instant};
+
 use platter_core::{Bpm, DeckId};
 use platter_engine::{
     CellId, CellMode, CellRestore, Command, DeckKind, MAX_CELL_GAIN_DB, MAX_CELL_PITCH,
@@ -16,6 +18,64 @@ pub struct Kept {
     pub without_file: usize,
     /// Cells whose file is still being decoded: what they will hold is not known yet.
     pub loading: usize,
+}
+
+/// How long the cells of a deck stay as they are before auto-save keeps them, so a knob turned
+/// over a second is saved once at its end and not at every frame.
+pub const SETTLE: Duration = Duration::from_secs(1);
+
+/// The auto-save of the set a deck saved or loaded last: `docs/behavior/remix-deck.md`,
+/// *Remix sets*. It compares what the set would keep with what was kept last.
+#[derive(Debug, Default)]
+pub struct AutoSave {
+    /// The cells as the set holds them; `None` until the cells of a set just loaded settle.
+    kept: Option<Vec<RemixSetCell>>,
+    /// Cells that differ from the kept ones, and since when they are as they are.
+    changed: Option<(Vec<RemixSetCell>, Instant)>,
+}
+
+impl AutoSave {
+    /// A set was just loaded: what its cells hold once loaded is what the set holds.
+    pub fn loaded(&mut self) {
+        self.kept = None;
+        self.changed = None;
+    }
+
+    /// The set was just saved with `cells`.
+    pub fn saved(&mut self, cells: Vec<RemixSetCell>) {
+        self.kept = Some(cells);
+        self.changed = None;
+    }
+
+    /// The cells to save now, when they differ from the kept ones and have settled. Nothing is
+    /// saved while a cell still loads.
+    pub fn observe(&mut self, kept: &Kept, now: Instant) -> Option<Vec<RemixSetCell>> {
+        if kept.loading > 0 {
+            self.changed = None;
+            return None;
+        }
+        let Some(before) = &self.kept else {
+            self.kept = Some(kept.cells.clone());
+            return None;
+        };
+        if *before == kept.cells {
+            self.changed = None;
+            return None;
+        }
+        match &self.changed {
+            Some((cells, since)) if *cells == kept.cells => {
+                if now.saturating_duration_since(*since) < SETTLE {
+                    return None;
+                }
+                self.saved(kept.cells.clone());
+                Some(kept.cells.clone())
+            }
+            _ => {
+                self.changed = Some((kept.cells.clone(), now));
+                None
+            }
+        }
+    }
 }
 
 /// The cells of `remix` that have a file, with the way each plays.
@@ -204,5 +264,47 @@ mod tests {
             })
             .count();
         assert_eq!(cleared, 62);
+    }
+
+    #[test]
+    fn auto_save_keeps_cells_that_changed_once_they_settle() {
+        let cells = |gain_db| Kept {
+            cells: vec![RemixSetCell {
+                slot: 0,
+                cell: 0,
+                path: PathBuf::from("loop.wav"),
+                one_shot: false,
+                bpm: None,
+                gain_db,
+                gate: false,
+                reverse: false,
+                pitch: 0.0,
+            }],
+            ..Kept::default()
+        };
+        let start = Instant::now();
+        let mut auto = AutoSave::default();
+        // A set just loaded: its first settled cells are what it holds, and nothing is saved.
+        auto.loaded();
+        let loading = Kept {
+            loading: 1,
+            ..Kept::default()
+        };
+        assert_eq!(auto.observe(&loading, start), None);
+        assert_eq!(auto.observe(&cells(0.0), start), None);
+        assert_eq!(auto.observe(&cells(0.0), start + SETTLE * 2), None);
+        // A gain turned: saved once it stays a second, and once only.
+        let later = start + SETTLE * 3;
+        assert_eq!(auto.observe(&cells(-1.0), later), None);
+        assert_eq!(auto.observe(&cells(-2.0), later + SETTLE / 2), None);
+        assert_eq!(auto.observe(&cells(-2.0), later + SETTLE), None);
+        assert_eq!(
+            auto.observe(&cells(-2.0), later + SETTLE * 2),
+            Some(cells(-2.0).cells)
+        );
+        assert_eq!(auto.observe(&cells(-2.0), later + SETTLE * 4), None);
+        // A save by hand is what the set holds from then on.
+        auto.saved(cells(3.0).cells);
+        assert_eq!(auto.observe(&cells(3.0), later + SETTLE * 8), None);
     }
 }
