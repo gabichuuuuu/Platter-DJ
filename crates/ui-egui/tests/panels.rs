@@ -53,6 +53,8 @@ struct State {
     menu: Option<BrowserMenu>,
     /// The field of the tree that names a playlist or a folder.
     naming: Option<Naming>,
+    /// The field that names the set of this remix deck is open.
+    remix_naming: Option<DeckId>,
     /// How far the tree is scrolled, so the folders of the explorer below the library show.
     tree_scroll: f32,
     /// How far the Mixer page, or the Broadcasting page, of the preferences is scrolled.
@@ -87,6 +89,7 @@ fn states() -> Vec<State> {
         mapping: [false; 2],
         menu: None,
         naming: None,
+        remix_naming: None,
         tree_scroll: 0.0,
         page_scroll: 0.0,
         maintenance: (false, false),
@@ -314,6 +317,9 @@ fn states() -> Vec<State> {
     // A remix deck in each layout: deck D of four, deck B of two.
     let remix = state("remix-deck", sample::remix_deck(), None);
     let two_deck_remix = state("two-deck-remix", sample::two_deck_remix(), None);
+    // The field that names the set of deck B to save it.
+    let mut remix_naming = state("remix-naming", sample::two_deck_remix(), None);
+    remix_naming.remix_naming = Some(DeckId::B);
     // A live deck in each layout: deck C of four, deck A of two.
     let live = state("live-deck", sample::live_deck(), None);
     let two_deck_live = state("two-deck-live", sample::two_deck_live(), None);
@@ -401,6 +407,7 @@ fn states() -> Vec<State> {
         two_deck_stems,
         remix,
         two_deck_remix,
+        remix_naming,
         live,
         two_deck_live,
         stem_entry,
@@ -518,6 +525,9 @@ impl Stage {
         shell.state.cue_map = shown(state.mapping);
         shell.state.browser.menu = state.menu;
         shell.state.browser.naming = state.naming;
+        if let Some(deck) = state.remix_naming {
+            shell.state.remix_naming[deck.index()] = (1, 0);
+        }
         shell.state.browser.tree_scroll = state.tree_scroll;
         shell.state.settings.page_scroll = state.page_scroll;
         shell.state.settings.broadcast_scroll = state.page_scroll;
@@ -3126,4 +3136,35 @@ fn the_controls_of_a_live_deck_do_not_overlap_in_either_language() {
             }
         }
     }
+}
+
+#[test]
+fn a_remix_deck_saves_its_set_under_a_name_and_loads_one_of_the_library() {
+    let mut stage = Stage::new(&state_named("two-deck-remix"));
+    let find = |stage: &Stage, command: &str| {
+        stage
+            .controls()
+            .into_iter()
+            .find(|control| control.command == command)
+    };
+    assert!(find(&stage, "remix.set.load").is_some());
+    let save = find(&stage, "remix.set.name").unwrap().rect.center();
+    assert_eq!(
+        stage.click(save),
+        vec![Action::App(AppCommand::RemixSetName { deck: DeckId::B })]
+    );
+
+    // With the field open, Enter with a name saves the set under it.
+    let mut stage = Stage::new(&state_named("remix-naming"));
+    assert!(find(&stage, "remix.set.name").is_none());
+    let field = find(&stage, "remix.set.save").unwrap().rect.center();
+    stage.click(field);
+    stage.frame(vec![Event::Text("Peak tools".to_owned())]);
+    assert_eq!(
+        stage.key(egui::Key::Enter, Modifiers::NONE),
+        vec![Action::App(AppCommand::RemixSetSave {
+            deck: DeckId::B,
+            name: "Peak tools".to_owned(),
+        })]
+    );
 }

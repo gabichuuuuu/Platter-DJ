@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 use platter_core::{DeckId, TrackMemory};
 use platter_engine::Command;
 use platter_library::{
-    Library, NodeId, NodeKind, Query, SqliteLibrary, Timestamp, TrackTags, parse_rules,
+    Library, NodeId, NodeKind, Query, RemixSetCell, SqliteLibrary, Timestamp, TrackTags,
+    parse_rules,
 };
 use platter_ui_egui::collection::{Collection, Kept, TagWriting};
 use platter_ui_egui::command::{
@@ -2061,4 +2062,49 @@ fn the_stems_of_a_folder_are_attached_to_the_selected_track_and_removed() {
     assert!(browser.take_unattached().is_empty());
     change(&mut browser, AppCommand::BrowserStemsRemove);
     assert!(!has_stems(&browser));
+}
+
+#[test]
+fn a_remix_set_saved_through_the_browser_is_listed_and_read_back_for_a_deck() {
+    let root = place("collection-remix-set");
+    let mut browser = browser(&root, root.join("library.sqlite"));
+    wait(&mut browser, |browser| !browser.collection_busy());
+    let cell = RemixSetCell {
+        slot: 1,
+        cell: 3,
+        path: root.join("music").join("a-side.wav"),
+        one_shot: true,
+        bpm: None,
+        gain_db: 2.0,
+        gate: false,
+        reverse: true,
+    };
+    browser.save_remix_set("Peak tools".to_owned(), vec![cell.clone()]);
+    wait(&mut browser, |browser| {
+        !collection(browser).remix_sets.is_empty()
+    });
+    let listed = collection(&browser).remix_sets;
+    assert_eq!(
+        listed
+            .iter()
+            .map(|set| (set.name.as_str(), set.cells))
+            .collect::<Vec<_>>(),
+        [("Peak tools", 1)]
+    );
+    browser.apply(&AppCommand::RemixSetLoad {
+        deck: DeckId::C,
+        set: listed[0].id,
+    });
+    let mut loaded = None;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while loaded.is_none() {
+        assert!(Instant::now() < deadline, "the library never answered");
+        browser.poll();
+        loaded = browser.take_loaded_set();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (deck, set) = loaded.unwrap();
+    assert_eq!((deck, set.name.as_str()), (DeckId::C, "Peak tools"));
+    assert_eq!(set.cells, [cell]);
+    assert!(browser.take_loaded_set().is_none());
 }

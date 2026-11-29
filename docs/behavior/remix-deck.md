@@ -157,6 +157,9 @@ Every action is a command:
 | `remix.slot.punch.toggle` | Switches the punch mode of the slot |
 | `remix.quantize.set` | `beats` `none`, `1`, `2`, `4`, `8` or `16` |
 | `remix.page.set` | `page` 1 to 4: the four cells of each slot the face shows; kept for the session |
+| `remix.set.name` | `deck`: opens the field that names the set to save |
+| `remix.set.save` | `deck`, `name` of 1 to 200 characters: keeps the cells with a file as that set |
+| `remix.set.load` | `deck`, `set`: the identifier of a set of the library |
 
 The snapshot holds, for each deck, the name, mode, tempo, gain, trigger mode and direction of each
 cell, the cell each slot plays and the one it waits to start, and the volume, mute, filter,
@@ -184,9 +187,19 @@ written fails with the error, as one that cannot be read does, rather than leave
 can keep. `remix.cell.restore` loads a cell of a set with the settings the set kept, in place
 of those the decode would give.
 
-- **Not yet:** saving the grid of a deck as a set and loading a set into a deck, the samples of
-  a set as samples of the collection, renaming the set in the header, export and import, and
-  the auto-save.
+The header of a remix deck saves and loads its set where the manual drags titles between the
+header and the browser. *Save* opens a field for the name (`remix.set.name`); Enter saves the
+cells with a file under it (`remix.set.save`), and Escape or a press elsewhere closes the field
+and saves nothing. A cell whose capture has no file, while no folder of samples is set, is left
+out and the log says how many. *Set* lists the sets of the library by name; picking one
+(`remix.set.load`) makes the deck a remix deck, loads each cell of the set with its settings and
+empties every other cell, stopping what played there. The title of the header is the set the
+deck saved or loaded last, for the session; a deck that has neither is *Remix deck*. A file of
+the set that was moved or cannot be read leaves its cell empty with the error, and the rest of
+the set loads.
+
+- **Not yet:** the samples of a set as samples of the collection, a list of the sets in the
+  browser, deleting a set, export and import, and the auto-save.
 
 ## Differences
 
@@ -210,7 +223,7 @@ of those the decode would give.
   effect switched on for a track does not reach a sample by surprise; before this key existed every
   slot went through the effects.
 - **Not yet:** colours, moving the
-  beatgrid of a cell, and saving or exporting a set. A capture is
+  beatgrid of a cell, and exporting a set. A capture is
   chosen in the menu of the cell, where the manual drags the title of the deck onto the cell. The grid is empty when Platter starts and the type of a remix deck is
   not kept in the settings: it starts as a track deck. A restart of the engine, on a change of
   audio device, empties the grid too; the deck stays a remix deck.
@@ -231,7 +244,7 @@ of those the decode would give.
 
 - **Two preferences of the manual are left out.** Starting the deck on a trigger does not apply,
   as a remix deck has no transport; one-shots ignoring the punch mode is how Platter always plays
-  them. Saving an edited set by itself waits for sets to be saved at all.
+  them. Saving an edited set by itself is left for later; a set is saved by hand.
 
 ## Edge cases
 

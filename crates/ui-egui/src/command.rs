@@ -16,7 +16,8 @@ use platter_engine::command::{
 use platter_engine::{Command, FxUnit};
 
 use platter_library::{
-    MAX_NAME_CHARS, MAX_RULES, NodeId, RangeField, Rule, SessionId, TagField, parse_rules,
+    MAX_NAME_CHARS, MAX_RULES, NodeId, RangeField, RemixSetId, Rule, SessionId, TagField,
+    parse_rules,
 };
 
 use crate::collection::{TAG_WRITINGS, TagWriting};
@@ -773,6 +774,21 @@ pub enum AppCommand {
     RemixPageSet {
         deck: DeckId,
         page: usize,
+    },
+    /// Opens the field that names the set of a remix deck to save it.
+    RemixSetName {
+        deck: DeckId,
+    },
+    /// Keeps the cells of a remix deck as the set `name` in the library, in place of a set of
+    /// that name: `docs/behavior/remix-deck.md`, *Remix sets*.
+    RemixSetSave {
+        deck: DeckId,
+        name: String,
+    },
+    /// Loads a remix set of the library into a deck, which becomes a remix deck.
+    RemixSetLoad {
+        deck: DeckId,
+        set: RemixSetId,
     },
     /// Swaps remaining and elapsed time as the large reading of a deck.
     DeckTimeDisplayToggle {
@@ -2129,6 +2145,21 @@ pub const APP_SPECS: &[CommandSpec] = &[
         params: &[DECK, number("page", 1.0, 4.0)],
     },
     CommandSpec {
+        id: "remix.set.name",
+        label: "Name the remix set to save",
+        params: &[DECK],
+    },
+    CommandSpec {
+        id: "remix.set.save",
+        label: "Save the remix set",
+        params: &[DECK, NAME],
+    },
+    CommandSpec {
+        id: "remix.set.load",
+        label: "Load a remix set",
+        params: &[DECK, number("set", 1.0, MAX_NODE_ID)],
+    },
+    CommandSpec {
         id: "deck.time_display.toggle",
         label: "Swap remaining and elapsed time",
         params: &[DECK],
@@ -2735,6 +2766,15 @@ impl AppCommand {
                 deck: read.deck()?,
                 page: read.index("page")?.saturating_sub(1),
             },
+            "remix.set.name" => Self::RemixSetName { deck: read.deck()? },
+            "remix.set.save" => Self::RemixSetSave {
+                deck: read.deck()?,
+                name: read.name()?,
+            },
+            "remix.set.load" => Self::RemixSetLoad {
+                deck: read.deck()?,
+                set: RemixSetId::new(read.integer("set")?),
+            },
             "deck.time_display.toggle" => Self::DeckTimeDisplayToggle { deck: read.deck()? },
             "deck.notice.dismiss" => Self::DeckNoticeDismiss { deck: read.deck()? },
             "deck.page.set" => Self::DeckPageSet {
@@ -2900,6 +2940,9 @@ impl AppCommand {
             Self::WaveformZoomOut { .. } => "waveform.zoom.out",
             Self::WaveformStemLanesToggle { .. } => "waveform.stem_lanes.toggle",
             Self::RemixPageSet { .. } => "remix.page.set",
+            Self::RemixSetName { .. } => "remix.set.name",
+            Self::RemixSetSave { .. } => "remix.set.save",
+            Self::RemixSetLoad { .. } => "remix.set.load",
             Self::DeckTimeDisplayToggle { .. } => "deck.time_display.toggle",
             Self::DeckNoticeDismiss { .. } => "deck.notice.dismiss",
             Self::DeckPageSet { .. } => "deck.page.set",

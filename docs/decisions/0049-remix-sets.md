@@ -65,11 +65,13 @@ keeps its stems. `cargo test -p platter-engine --test remix_deck --test loop_rec
 restored from a set takes its mode, tempo, gain, gate and reverse and names its file, a plain
 load names its file too, a gain above 12 dB is refused, and two captures of the loop recorder are
 written as `Loop recorder 1.wav` and `Loop recorder 2.wav`, the first decoding to the length of
-the loop.
+the loop. `cargo test -p platter-ui-egui --test panels --test collection`: the header offers the
+sets and *Save*, Enter in the name field sends the save with the name typed, and a set saved
+through the browser is listed and read back for the deck that asked.
 
 ## Known limits
 
-- Saving a set from a deck, loading one, the samples of a set as samples of the collection,
-  export and import, and the auto-save of an edited set are not done yet.
+- The samples of a set as samples of the collection, a list of the sets in the browser,
+  deleting a set, export and import, and the auto-save of an edited set are not done yet.
 - A file a set names that was moved or deleted is found missing only when the set is loaded.
 - Captures no set uses stay in the folder of samples until the user deletes them.

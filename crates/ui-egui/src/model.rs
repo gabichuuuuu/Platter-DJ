@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use platter_core::DeckId;
 use platter_engine::Snapshot;
-use platter_library::{NodeId, SessionId};
+use platter_library::{NodeId, RemixSetId, SessionId};
 
 use crate::collection::TagWriting;
 use crate::command::{DeckLayout, DeckSize, EffectUnits, ListColumn, SortColumn, WaveColour};
@@ -445,6 +445,15 @@ pub enum MaintenanceOutcome {
     Failed,
 }
 
+/// A remix set kept in the library: `docs/behavior/remix-deck.md`, *Remix sets*.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RemixSetRow {
+    pub id: RemixSetId,
+    pub name: String,
+    /// Cells that hold a sample.
+    pub cells: usize,
+}
+
 /// The collection as the browser shows it: its node in the tree and the state of the
 /// library behind it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -467,6 +476,8 @@ pub struct CollectionView {
     pub sessions: Vec<SessionRow>,
     /// The folders and playlists of the library, in the order of the tree.
     pub playlists: Vec<PlaylistRow>,
+    /// The remix sets kept in the library, by name.
+    pub remix_sets: Vec<RemixSetRow>,
     pub importing: bool,
     /// The files the import running has looked at so far.
     pub import_looked: usize,
