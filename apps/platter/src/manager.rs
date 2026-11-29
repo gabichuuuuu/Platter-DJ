@@ -12,10 +12,12 @@ use platter_ui_egui::model::{BindingRow, ControlType};
 
 use crate::midi;
 
-/// A mapping as the page edits it: the tables of its bindings, those waiting for Learn too.
+/// A mapping as the page edits it: the tables of its bindings, those waiting for Learn too,
+/// and the rest of the file as it was, its lights among them, which the page does not edit.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Document {
     bindings: Vec<toml::Table>,
+    rest: toml::Table,
 }
 
 impl Document {
@@ -33,20 +35,21 @@ impl Document {
     }
 
     pub fn parse(source: &str) -> Result<Self, String> {
-        let table: toml::Table = source
+        let mut rest: toml::Table = source
             .parse()
             .map_err(|error: toml::de::Error| error.to_string())?;
-        let bindings = match table.get("binding") {
+        let bindings = match rest.remove("binding") {
             Some(toml::Value::Array(entries)) => entries
                 .iter()
                 .filter_map(|entry| entry.as_table().cloned())
                 .collect(),
             _ => Vec::new(),
         };
-        Ok(Self { bindings })
+        Ok(Self { bindings, rest })
     }
 
-    /// The text of the mapping file: the bindings that have a control.
+    /// The text of the mapping file: the bindings that have a control, and the rest of the
+    /// file.
     pub fn to_text(&self) -> String {
         let learned: Vec<toml::Value> = self
             .bindings
@@ -55,7 +58,7 @@ impl Document {
             .cloned()
             .map(toml::Value::Table)
             .collect();
-        let mut table = toml::Table::new();
+        let mut table = self.rest.clone();
         if !learned.is_empty() {
             table.insert("binding".to_owned(), toml::Value::Array(learned));
         }
@@ -433,6 +436,33 @@ when = ["1 = 1"]
         assert!(document.delete(1));
         assert!(!document.delete(99));
         assert_eq!(document.duplicate(99), None);
+    }
+
+    /// `docs/behavior/hid-controllers.md`, *Lights*: the page edits the bindings and keeps the
+    /// lights and the output reports of the file.
+    #[test]
+    fn the_lights_of_a_file_outlast_its_edits_and_learn() {
+        let source = "[[hid_report]]\nreport = 128\nlength = 2\n\n[[light]]\n\
+                      hid = \"bit 128 0 0\"\nstate = \"deck.playing\"\ndeck = \"a\"\n\n\
+                      [[binding]]\nhid = \"bit 1 0 3\"\ncommand = \"deck.play_pause\"\n\
+                      deck = \"a\"\n";
+        let mut document = Document::parse(source).unwrap();
+        let added = document.add(spec("deck.sync.toggle"), DeckId::B).unwrap();
+        assert!(document.learn_hid(
+            added,
+            HidChange {
+                report: 1,
+                byte: 0,
+                rising: Some(4),
+            }
+        ));
+        assert!(document.delete(0));
+        let mapping = document.mapping().unwrap();
+        assert_eq!(mapping.len(), 1);
+        assert_eq!(mapping.lights().len(), 1);
+        let again = Document::parse(&document.to_text()).unwrap();
+        assert_eq!(again.mapping().unwrap().lights().len(), 1);
+        assert_eq!(again, document);
     }
 
     #[test]

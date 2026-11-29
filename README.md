@@ -236,12 +236,14 @@ Everything known to be missing, unfinished or not yet listened to.
   (`docs/behavior/browser.md`).
 - MIDI controllers are added on the Controllers page of the preferences, each with a mapping
   file and a learn mode (`docs/behavior/controllers.md`); the status header shows how many are
-  open and lights on their messages. There are no lights on the controllers yet. No real
+  open and lights on their messages. A MIDI controller has no lights yet. No real
   controller has been tried: the path from a MIDI input to the engine is tested with invented
   messages only.
 - A controller can read a HID device instead of a MIDI input, chosen on the same page, and
-  learn its buttons and faders; a fader of 16 bits is written by hand, and nothing is sent to the
-  device (`docs/behavior/hid-controllers.md`). Its reports are tested with invented ones only.
+  learn its buttons and faders; a fader of 16 bits is written by hand. Its mapping can light the
+  keys of the device from the state of the decks, in output reports written by hand
+  (`docs/behavior/hid-controllers.md`). Its reports, both ways, are tested with invented ones
+  only: no real HID controller has been tried.
 
 </details>
 

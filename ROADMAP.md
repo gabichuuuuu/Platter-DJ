@@ -80,6 +80,10 @@ until it is done and its result is written in the note or the decision it names:
   a message to its command, and whether a minimised window still carries out the messages
   (`docs/decisions/0024-midi-mappings.md`, `docs/decisions/0025-midi-ports.md`,
   `docs/decisions/0026-midi-in-the-application.md`).
+- **A HID controller.** Open one from the Controllers page, read its reports, learn its controls
+  and light its keys through a mapping, on Windows first; a device that cannot be written, one
+  unplugged while open, and how fast its lights follow
+  (`docs/decisions/0044-hid-devices.md`, `docs/decisions/0052-hid-lights.md`).
 - **An audio input and a MIDI clock.** A live deck and the auxiliary input fed by a real input
   device, on the same interface as the output and on another one, with the delay from input to
   output (`docs/decisions/0040-audio-input.md`); the MIDI clock sent to a device that follows
@@ -157,8 +161,9 @@ Where it stands:
 - **HID controllers, in progress.** Mappings name the bits, bytes and words of the reports of a
   HID device, and Platter lists the HID devices and reads their reports on a thread of their own
   (`docs/behavior/hid-controllers.md`, `docs/decisions/0044-hid-devices.md`); a controller of
-  the controller manager reads a HID device chosen as its input and learns its controls. Still
-  to do: output to the device.
+  the controller manager reads a HID device chosen as its input and learns its controls, and
+  lights its keys from the bits and bytes of the output reports its mapping declares
+  (`docs/decisions/0052-hid-lights.md`). Not tried with a real HID controller.
 - **Broadcasting, in progress.** The mix coded as Opus in Ogg at 48 kHz, resampled from the rate
   of the device, and sent to an Icecast server by the `broadcast.toggle` command, on a worker
   thread of its own (`docs/behavior/broadcasting.md`, `docs/decisions/0046-broadcast-encoding.md`,

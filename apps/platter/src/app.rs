@@ -680,11 +680,14 @@ impl PlatterApp {
             };
             let context = self.context.clone();
             match midi::Controller::open(entry, mapping, move || context.request_repaint()) {
-                Ok(controller) => {
+                Ok(mut controller) => {
                     self.log(
                         Level::Info,
                         &format!("MIDI input `{}` opened", controller.name()),
                     );
+                    if let Some(error) = controller.lights_refused() {
+                        self.log(Level::Warning, &format!("{error}: its lights stay off"));
+                    }
                     self.controllers.push((index, controller));
                     self.manager.problems.push(None);
                 }
@@ -1022,6 +1025,26 @@ impl PlatterApp {
         }
     }
 
+    /// Sends the lights of the HID controllers that changed since the last frame.
+    fn show_lights(&mut self) {
+        if !self.controllers.iter().any(|(_, c)| c.has_lights()) {
+            return;
+        }
+        let snapshot = self.engine.snapshot();
+        let mut failed = Vec::new();
+        for (_, controller) in &mut self.controllers {
+            if controller.show(|source| midi::lit(&snapshot, source)) {
+                failed.push(controller.name().to_owned());
+            }
+        }
+        for name in failed {
+            self.log(
+                Level::Warning,
+                &format!("HID `{name}`: its lights cannot be written; they stay as they were"),
+            );
+        }
+    }
+
     /// Carries out the messages the MIDI controllers sent since the last frame. Returns
     /// whether some may still be waiting.
     fn take_midi(&mut self) -> bool {
@@ -1082,6 +1105,7 @@ impl PlatterApp {
             }
         }
         self.controllers = controllers;
+        self.show_lights();
         if std::mem::take(&mut self.manager.pending_write) {
             self.write_mapping();
         }

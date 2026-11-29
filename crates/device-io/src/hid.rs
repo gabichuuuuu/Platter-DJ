@@ -1,15 +1,17 @@
-//! The HID devices of the system and their input reports, through `async-hid`, whose futures
-//! are run to their end with `futures-lite` on the calling thread or on a reading thread of
-//! this module. No type of either leaves this module. Behaviour note:
-//! `docs/behavior/hid-controllers.md`, section *Devices*.
+//! The HID devices of the system, their input reports and the output reports of their lights,
+//! through `async-hid`, whose futures are run to their end with `futures-lite` on the calling
+//! thread or on a reading or writing thread of this module. No type of either leaves this
+//! module. Behaviour note: `docs/behavior/hid-controllers.md`, sections *Devices* and *Lights*;
+//! design: `docs/decisions/0052-hid-lights.md`.
 
+use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 
-use async_hid::{AsyncHidRead, Device, HidBackend};
+use async_hid::{AsyncHidRead, AsyncHidWrite, Device, DeviceWriter, HidBackend};
 use futures_lite::StreamExt;
 use futures_lite::future::block_on;
 
@@ -169,31 +171,146 @@ impl Drop for HidInput {
     }
 }
 
+/// The output reports waiting for the writing thread: the last one of each ID, so a light that
+/// changes faster than the device takes reports sends where it stands, not every step.
+#[derive(Debug, Default)]
+struct Pending {
+    reports: Mutex<BTreeMap<u8, Vec<u8>>>,
+    ready: Condvar,
+    stop: AtomicBool,
+    gone: AtomicBool,
+}
+
+impl Pending {
+    fn put(&self, report: &[u8]) {
+        let Some(&id) = report.first() else {
+            return;
+        };
+        let report = report[..report.len().min(MAX_REPORT_BYTES)].to_vec();
+        self.reports
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id, report);
+        self.ready.notify_one();
+    }
+
+    /// Waits for reports and takes them all, in the order of their IDs; empty once stopped.
+    fn wait(&self) -> Vec<Vec<u8>> {
+        let mut reports = self.reports.lock().unwrap_or_else(PoisonError::into_inner);
+        while reports.is_empty() && !self.stop.load(Ordering::Relaxed) {
+            reports = self
+                .ready
+                .wait(reports)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        if self.stop.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
+        std::mem::take(&mut *reports).into_values().collect()
+    }
+
+    fn halt(&self) {
+        // Stored under the lock, so a thread about to wait sees it.
+        let guard = self.reports.lock().unwrap_or_else(PoisonError::into_inner);
+        self.stop.store(true, Ordering::Relaxed);
+        drop(guard);
+        self.ready.notify_one();
+    }
+}
+
+/// The output of an open device: its writing thread sends each report given to it or, when
+/// several of one ID wait, the last. It stops when dropped.
+#[derive(Debug)]
+pub struct HidOutput {
+    pending: Arc<Pending>,
+}
+
+impl HidOutput {
+    /// Sends `report`, its ID first and then its bytes (0 first for a device that numbers no
+    /// report), cut at [`MAX_REPORT_BYTES`]. Never waits.
+    pub fn send(&self, report: &[u8]) {
+        self.pending.put(report);
+    }
+
+    /// Whether a write failed: the device was unplugged or refused it. Nothing more is sent.
+    pub fn gone(&self) -> bool {
+        self.pending.gone.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for HidOutput {
+    fn drop(&mut self) {
+        self.pending.halt();
+    }
+}
+
+/// An open device: its input, its reports and, when it was asked for, its output or why the
+/// device could not be opened for writing; it is read all the same.
+#[derive(Debug)]
+pub struct HidOpen {
+    pub input: HidInput,
+    pub reports: Reports,
+    pub output: Option<Result<HidOutput, HidError>>,
+}
+
+fn find(wanted: &HidDevice) -> Result<Device, HidError> {
+    block_on(async {
+        let backend = HidBackend::default();
+        let mut devices = backend.enumerate().await.map_err(|_| HidError::System)?;
+        while let Some(device) = devices.next().await {
+            if HidDevice::of(&device) == *wanted {
+                return Ok(device);
+            }
+        }
+        Err(HidError::NoSuchDevice(wanted.label()))
+    })
+}
+
+fn spawn_writer(writer: DeviceWriter) -> Result<HidOutput, HidError> {
+    let pending = Arc::new(Pending::default());
+    let shared = Arc::clone(&pending);
+    thread::Builder::new()
+        .name("platter-hid-out".to_owned())
+        .spawn(move || {
+            let mut writer = writer;
+            loop {
+                let reports = shared.wait();
+                if reports.is_empty() {
+                    break;
+                }
+                for report in reports {
+                    if block_on(writer.write_output_report(&report)).is_err() {
+                        shared.gone.store(true, Ordering::Relaxed);
+                        return;
+                    }
+                }
+            }
+        })
+        .map_err(|_| HidError::System)?;
+    Ok(HidOutput { pending })
+}
+
 /// Opens the first device that is `wanted` and reads its input reports on a thread of its own
 /// into a queue of `capacity` reports; those that arrive while it is full are counted and lost.
 /// `wake` is called, on that thread, after each report that enters the queue; it must return at
-/// once.
+/// once. With `output` the device is opened for writing too, and its output reports are written
+/// by another thread; a device that cannot be written is opened for reading alone.
 pub fn open_hid(
     wanted: &HidDevice,
     capacity: usize,
+    output: bool,
     wake: impl Fn() + Send + 'static,
-) -> Result<(HidInput, Reports), HidError> {
-    let reader = block_on(async {
-        let backend = HidBackend::default();
-        let mut devices = backend.enumerate().await.map_err(|_| HidError::System)?;
-        let mut found = None;
-        while let Some(device) = devices.next().await {
-            if HidDevice::of(&device) == *wanted {
-                found = Some(device);
-                break;
-            }
-        }
-        let device = found.ok_or_else(|| HidError::NoSuchDevice(wanted.label()))?;
-        device
-            .open_readable()
-            .await
-            .map_err(|_| HidError::Busy(wanted.label()))
-    })?;
+) -> Result<HidOpen, HidError> {
+    let device = find(wanted)?;
+    let busy = || HidError::Busy(wanted.label());
+    let (reader, writer) = match output.then(|| block_on(device.open())) {
+        Some(Ok((reader, writer))) => (reader, Some(Ok(writer))),
+        refused => (
+            block_on(device.open_readable()).map_err(|_| busy())?,
+            refused.map(|_| Err(busy())),
+        ),
+    };
+    let output = writer.map(|writer| writer.and_then(spawn_writer));
     let (sender, reports) = queue(capacity);
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = Arc::clone(&stop);
@@ -218,16 +335,18 @@ pub fn open_hid(
             }
         })
         .map_err(|_| HidError::System)?;
-    Ok((
-        HidInput {
+    Ok(HidOpen {
+        input: HidInput {
             device: wanted.clone(),
             stop,
         },
         reports,
-    ))
+        output,
+    })
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -253,6 +372,34 @@ mod tests {
         let taken = taken(&reports);
         assert_eq!(taken.len(), 1);
         assert_eq!(taken[0].len(), MAX_REPORT_BYTES);
+    }
+
+    #[test]
+    fn the_last_output_report_of_each_id_waits_and_the_others_are_replaced() {
+        let pending = Pending::default();
+        pending.put(&[2, 1]);
+        pending.put(&[1, 5]);
+        pending.put(&[2, 9]);
+        pending.put(&[]);
+        pending.put(&vec![3; MAX_REPORT_BYTES + 5]);
+        let taken = pending.wait();
+        assert_eq!(taken.len(), 3);
+        assert_eq!(taken[0], [1, 5]);
+        assert_eq!(taken[1], [2, 9]);
+        assert_eq!(taken[2].len(), MAX_REPORT_BYTES);
+    }
+
+    #[test]
+    fn a_halted_output_wakes_its_thread_with_nothing_to_send() {
+        let pending = Arc::new(Pending::default());
+        let shared = Arc::clone(&pending);
+        let waiting = thread::spawn(move || shared.wait());
+        pending.put(&[1, 1]);
+        pending.halt();
+        let taken = waiting.join().unwrap();
+        // Either it took the report before the halt or it found the halt first.
+        assert!(taken.is_empty() || taken == [vec![1, 1]]);
+        assert!(pending.wait().is_empty());
     }
 
     #[test]
