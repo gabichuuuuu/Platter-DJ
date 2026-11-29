@@ -449,6 +449,10 @@ pub struct Snapshot {
     pub load_marker: bool,
     /// A deck crossing a fade-out cue starts its partner: `docs/behavior/auto-mix.md`.
     pub fade_markers: bool,
+    /// A one-shot of a remix deck starts at once: `docs/behavior/remix-deck.md`.
+    pub remix_one_shot_unquantized: bool,
+    /// A sample loaded into a cell gets the gain of autogain: `docs/behavior/remix-deck.md`.
+    pub remix_autogain: bool,
     pub preview: PreviewSnapshot,
     pub mixer: MixerControls,
     /// The effect units and the mixer effects: `docs/behavior/effects.md`.
@@ -681,6 +685,10 @@ pub struct Engine {
     load_marker: bool,
     /// A deck crossing a fade-out cue starts its partner from its fade-in cue.
     fade_markers: bool,
+    /// A one-shot of a remix deck starts at once rather than on the quantize.
+    remix_one_shot_unquantized: bool,
+    /// A sample loaded into a cell gets the gain of autogain.
+    remix_autogain: bool,
     /// Where each playing deck was at the last poll, to see a fade-out cue being crossed.
     marker_positions: [Option<f64>; DeckId::COUNT],
     clock_tap: TapTempo,
@@ -888,6 +896,8 @@ impl Engine {
             external_clock: false,
             load_marker: true,
             fade_markers: false,
+            remix_one_shot_unquantized: false,
+            remix_autogain: false,
             marker_positions: [None; DeckId::COUNT],
             clock_tap: TapTempo::default(),
             crossfading: false,
@@ -1012,6 +1022,8 @@ impl Engine {
         engine.external_clock = previous.external_clock;
         engine.load_marker = previous.load_marker;
         engine.fade_markers = previous.fade_markers;
+        engine.remix_one_shot_unquantized = previous.remix_one_shot_unquantized;
+        engine.remix_autogain = previous.remix_autogain;
         // A fresh queue has room for all of it: see `docs/decisions/0033-effect-chain.md`.
         let _ = engine.replay_effects(&previous.effects);
         (engine, processor)
@@ -1033,6 +1045,14 @@ impl Engine {
             | Command::DeckStemSendToggle { .. }) => self.dispatch_stem(stem),
             Command::GlobalLoadMarkerToggle => {
                 self.load_marker = !self.load_marker;
+                Ok(())
+            }
+            Command::RemixOneShotQuantizeToggle => {
+                self.remix_one_shot_unquantized = !self.remix_one_shot_unquantized;
+                Ok(())
+            }
+            Command::RemixAutogainToggle => {
+                self.remix_autogain = !self.remix_autogain;
                 Ok(())
             }
             Command::GlobalFadeMarkersToggle => {
@@ -1821,7 +1841,16 @@ impl Engine {
                 self.decks[deck.index()].remix.shown.cells[at.slot][at.cell] = None;
             }
             Command::RemixCellTrigger { deck, at } => {
-                self.send(RtCommand::RemixTrigger { deck, at })?;
+                // A one-shot starts at once while the preference asks for it.
+                let one_shot = self.decks[deck.index()].remix.shown.cells[at.slot][at.cell]
+                    .as_ref()
+                    .is_some_and(|cell| cell.mode == rt::CellMode::OneShot);
+                let quantized = !(one_shot && self.remix_one_shot_unquantized);
+                self.send(RtCommand::RemixTrigger {
+                    deck,
+                    at,
+                    quantized,
+                })?;
             }
             Command::RemixCellRelease { deck, at } => {
                 self.send(RtCommand::RemixRelease { deck, at })?;
@@ -2024,11 +2053,13 @@ impl Engine {
         let reports = self.load_reports.clone();
         let analyser = Arc::clone(&self.analyser);
         let recall = self.recall.clone();
+        let autogain = self.remix_autogain;
         std::thread::Builder::new()
             .name("platter-sample".to_owned())
             .spawn(move || {
                 let memory = recall.as_ref().and_then(|recall| recall(&path));
-                let result = decode_sample(&path, memory, analyser.as_ref()).map(Box::new);
+                let result =
+                    decode_sample(&path, memory, analyser.as_ref(), autogain).map(Box::new);
                 // The engine may be gone by now; then nobody waits for the result.
                 let _ = reports.send(LoadResult::Remix {
                     deck,
@@ -2879,6 +2910,8 @@ impl Engine {
             },
             load_marker: self.load_marker,
             fade_markers: self.fade_markers,
+            remix_one_shot_unquantized: self.remix_one_shot_unquantized,
+            remix_autogain: self.remix_autogain,
             preview: PreviewSnapshot {
                 track: self.preview.track.clone(),
                 peaks: self.preview.peaks.clone(),

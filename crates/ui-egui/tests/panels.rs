@@ -458,6 +458,11 @@ fn states() -> Vec<State> {
             )
         },
         state(
+            "preferences-remix-decks",
+            sample::playing(),
+            Some(SettingsPage::RemixDecks),
+        ),
+        state(
             "preferences-broadcasting",
             sample::playing(),
             Some(SettingsPage::Broadcasting),
@@ -2963,6 +2968,30 @@ fn the_controls_of_a_remix_deck_do_not_overlap_in_either_language() {
             }
         }
     }
+}
+
+/// `docs/behavior/remix-deck.md`, *Preferences*: the page has its two switches, each a command.
+#[test]
+fn the_remix_decks_page_switches_its_two_preferences() {
+    let mut stage = Stage::new(&state_named("preferences-remix-decks"));
+    stage.frame(Vec::new());
+    let commands: Vec<&'static str> = stage
+        .controls()
+        .into_iter()
+        .map(|control| control.command)
+        .collect();
+    for command in ["remix.one_shot_quantize.toggle", "remix.autogain.toggle"] {
+        assert!(commands.contains(&command), "{command} is not on the page");
+    }
+    let switch = stage
+        .controls()
+        .into_iter()
+        .find(|control| control.command == "remix.autogain.toggle")
+        .unwrap();
+    assert_eq!(
+        stage.click(switch.rect.center()),
+        vec![Action::Engine(Command::RemixAutogainToggle)]
+    );
 }
 
 /// The context menu of a cell that holds a sample sets its mode, latch or gate and direction,

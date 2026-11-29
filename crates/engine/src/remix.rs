@@ -8,7 +8,7 @@ use std::sync::Arc;
 use platter_core::{Bpm, SampleRate, TrackMemory};
 use platter_decode::{decode_file, probe_file};
 
-use crate::analyser::Analyser;
+use crate::analyser::{Analyser, TrackAnalysis};
 use crate::control::TrackInfo;
 use crate::rt::{CELLS, CellId, CellMode, CellSettings, MAX_SAMPLE_SECONDS, SLOTS, TrackAudio};
 
@@ -183,11 +183,13 @@ pub(crate) fn loop_sample(
 pub const LOOP_RECORDER_NAME: &str = "Loop recorder";
 
 /// Decodes `path` for a cell, on the worker that loads it. The length the file declares is
-/// checked before it is decoded, and the decoded length after.
+/// checked before it is decoded, and the decoded length after. With `autogain` the cell gets
+/// the gain that brings the sample to the loudness of autogain.
 pub(crate) fn decode_sample(
     path: &Path,
     memory: Option<TrackMemory>,
     analyser: &dyn Analyser,
+    autogain: bool,
 ) -> Result<DecodedSample, String> {
     let too_long = || format!("a sample is at most {MAX_SAMPLE_SECONDS:.0} seconds long");
     let declared = probe_file(path).map_err(|error| error.to_string())?;
@@ -215,16 +217,26 @@ pub(crate) fn decode_sample(
         .into();
     let rate: SampleRate = decoded.sample_rate;
     let stereo = decoded.into_stereo();
-    let bpm = memory
-        .and_then(|memory| memory.grid.bpm())
-        .or_else(|| analyser.analyse(&stereo, rate).tempo.map(|tempo| tempo.bpm));
+    let stored = memory.and_then(|memory| memory.grid.bpm());
+    // One analysis for whatever the memory of the track does not give.
+    let analysis = (autogain || stored.is_none()).then(|| analyser.analyse(&stereo, rate));
+    let bpm = stored.or_else(|| {
+        analysis
+            .as_ref()
+            .and_then(|analysis| analysis.tempo.map(|tempo| tempo.bpm))
+    });
+    let gain_db = analysis
+        .as_ref()
+        .filter(|_| autogain)
+        .and_then(TrackAnalysis::autogain_db)
+        .unwrap_or(0.0);
     Ok(DecodedSample {
         audio: TrackAudio::new(rate, stereo),
         info: CellInfo {
             name,
             mode: CellMode::default(),
             bpm,
-            gain_db: 0.0,
+            gain_db,
             seconds,
             gate: false,
             reverse: false,

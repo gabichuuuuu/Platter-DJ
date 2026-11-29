@@ -513,6 +513,8 @@ pub enum RtCommand {
     RemixTrigger {
         deck: DeckId,
         at: CellId,
+        /// The cell waits for the boundary of the quantize; otherwise it starts at once.
+        quantized: bool,
     },
     RemixStop {
         deck: DeckId,

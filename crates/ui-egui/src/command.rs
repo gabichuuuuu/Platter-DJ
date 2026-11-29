@@ -148,6 +148,7 @@ pub enum SettingsPage {
     Sync,
     General,
     Decks,
+    RemixDecks,
     Mixer,
     Recording,
     Broadcasting,
@@ -158,12 +159,13 @@ pub enum SettingsPage {
 }
 
 impl SettingsPage {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Audio,
         Self::Input,
         Self::Sync,
         Self::General,
         Self::Decks,
+        Self::RemixDecks,
         Self::Mixer,
         Self::Recording,
         Self::Broadcasting,
@@ -180,6 +182,7 @@ impl SettingsPage {
             Self::Sync => "sync",
             Self::General => "general",
             Self::Decks => "decks",
+            Self::RemixDecks => "remix_decks",
             Self::Mixer => "mixer",
             Self::Recording => "recording",
             Self::Broadcasting => "broadcasting",
@@ -825,6 +828,7 @@ const PAGES: &[&str] = &[
     "sync",
     "general",
     "decks",
+    "remix_decks",
     "mixer",
     "recording",
     "broadcasting",

@@ -182,6 +182,66 @@ fn without_quantize_a_cell_starts_at_once() {
 }
 
 #[test]
+fn with_the_preference_a_one_shot_ignores_the_quantize_and_a_loop_does_not() {
+    let mut rig = remix_rig();
+    load(
+        &mut rig,
+        cell(0, 0),
+        sample_file("shot-at-once", &click(0.25)),
+    );
+    load(
+        &mut rig,
+        cell(1, 0),
+        sample_file("loop-waits", &click(0.25)),
+    );
+    rig.send(Command::RemixCellModeSet {
+        deck: A,
+        at: cell(0, 0),
+        mode: CellMode::OneShot,
+    });
+    rig.send(Command::RemixOneShotQuantizeToggle);
+    assert!(rig.engine.snapshot().remix_one_shot_unquantized);
+    rig.run(0.1);
+    trigger(&mut rig, cell(0, 0));
+    assert!(onset(&rig.run(0.1), 0.1).unwrap() < 8);
+    rig.run(0.5);
+    trigger(&mut rig, cell(1, 0));
+    rig.run(0.01);
+    assert_eq!(rig.engine.snapshot().decks[0].remix.waiting[1], Some(0));
+}
+
+/// Finds a loudness of -16 LUFS in every track: autogain gives it 6 dB.
+struct Quiet;
+
+impl Analyser for Quiet {
+    fn analyse(&self, _: &[f32], _: SampleRate) -> TrackAnalysis {
+        TrackAnalysis {
+            tempo: None,
+            key: None,
+            loudness: Some(-16.0),
+        }
+    }
+}
+
+#[test]
+fn with_the_preference_a_loaded_sample_gets_the_gain_of_autogain() {
+    let (engine, processor) = Engine::with_analyser(rate(), Arc::new(Quiet));
+    let mut rig = Rig { engine, processor };
+    load(
+        &mut rig,
+        cell(0, 0),
+        sample_file("plain-gain", &click(0.25)),
+    );
+    rig.send(Command::RemixAutogainToggle);
+    assert!(rig.engine.snapshot().remix_autogain);
+    load(&mut rig, cell(0, 1), sample_file("autogain", &click(0.25)));
+    let cells = &rig.engine.snapshot().decks[0].remix.cells[0];
+    assert_eq!(cells[0].as_ref().unwrap().gain_db, 0.0);
+    let gain = cells[1].as_ref().unwrap().gain_db;
+    assert!((gain - 6.0).abs() < 1e-9, "{gain}");
+}
+
+#[test]
 fn a_loop_repeats_at_its_length_and_follows_the_tempo_of_the_clock() {
     let mut rig = remix_rig();
     // One beat at 120 BPM.

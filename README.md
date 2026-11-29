@@ -175,10 +175,11 @@ Everything known to be missing, unfinished or not yet listened to.
   timings were measured, never a real MIDI device (`docs/behavior/midi-clock.md`). There is no
   Link.
 - A deck can be a remix deck, a grid of samples that start on the beats of the master clock,
-  shown in the place of the deck and chosen on the Input page of the preferences. Each slot has a
-  filter, a send to the effects and a cue to the headphones, and a cell takes a loop from another
-  deck or from the loop recorder; there is no key lock in a slot and no saving of a set, and
-  nobody has listened to the cells with real samples (`docs/behavior/remix-deck.md`).
+  shown in the place of the deck and chosen on the Input page of the preferences; the Remix Decks
+  page sets whether one-shots wait for the quantize and whether samples get autogain. Each slot
+  has a filter, a send to the effects and a cue to the headphones, and a cell takes a loop from
+  another deck or from the loop recorder; there is no key lock in a slot and no saving of a set,
+  and nobody has listened to the cells with real samples (`docs/behavior/remix-deck.md`).
 - Key lock softens the attack of kicks, the first milliseconds after a jump play with the
   pitch following the speed, a track below 32 kHz plays without it, and nobody has listened to
   it; only synthesised signals were measured (`docs/decisions/0021-key-lock-stretch.md`). The

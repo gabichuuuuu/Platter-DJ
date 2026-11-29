@@ -113,6 +113,21 @@ beats of the master clock, a boundary of four beats falls on every fourth beat.
   overdub, an undo, a redo or a delete that comes before the copy is done changes the loop under
   it, and the copy is dropped with a message rather than give a cell half of each loop.
 
+### Preferences
+
+The Remix Decks page of the preferences, after Decks, holds the two preferences of the manual that
+apply to Platter, in a section *Samples*; both start off and are kept under `[remix]` in the
+settings file, and they act on every remix deck.
+
+- **One-shots start at once** (`remix.one_shot_quantize.toggle`): a one-shot ignores the quantize
+  of its deck and starts with the next block; a loop still waits for the boundary. The mode is the
+  one the cell has when it is triggered.
+- **Autogain on loading** (`remix.autogain.toggle`): a sample loaded from a file into a cell gets
+  the gain that brings it to the loudness autogain gives a track, at most 12 dB either way, from
+  the same analysis that finds its tempo; a sample whose loudness is not found keeps 0 dB. The
+  gain is set once, on loading: the switch does not change the cells already loaded, and a
+  capture keeps 0 dB, since it is not loaded from a file.
+
 Every action is a command:
 
 | Command | Effect |
@@ -136,6 +151,8 @@ Every action is a command:
 | `remix.cell.reverse.toggle` | Plays the cell backwards, or forwards again |
 | `remix.cell.capture` | `from`: the deck whose loop is copied into the cell |
 | `remix.cell.capture.recorder` | Copies the loop of the loop recorder into the cell |
+| `remix.one_shot_quantize.toggle` | One-shots of every remix deck start at once, or on the quantize again |
+| `remix.autogain.toggle` | Samples loaded from now on get the gain of autogain, or keep 0 dB |
 | `remix.slot.punch.toggle` | Switches the punch mode of the slot |
 | `remix.quantize.set` | `beats` `none`, `1`, `2`, `4`, `8` or `16` |
 | `remix.page.set` | `page` 1 to 4: the four cells of each slot the face shows; kept for the session |
@@ -184,6 +201,10 @@ effect send, cue and punch of each slot.
   its end, so a cell never holds half a pass. The loop recorder goes on as it was.
 - **The name of a cell from the loop recorder** is *Loop recorder* in English in both languages
   for now: the engine names cells, and it has no texts of its own.
+
+- **Two preferences of the manual are left out.** Starting the deck on a trigger does not apply,
+  as a remix deck has no transport; one-shots ignoring the punch mode is how Platter always plays
+  them. Saving an edited set by itself waits for sets to be saved at all.
 
 ## Edge cases
 
