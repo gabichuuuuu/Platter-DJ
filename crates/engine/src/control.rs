@@ -36,12 +36,14 @@ use crate::command::{
 use crate::effects::{EffectControls, FxUnit, UnitControls, index_of};
 use crate::peaks::WaveformPeaks;
 use crate::recorder::{MIN_SPLIT_BYTES, Recorder, RecorderSnapshot, RecordingNames, SPLIT_BYTES};
-use crate::remix::{DecodedSample, RemixControl, RemixSnapshot, capture_sample, decode_sample};
+use crate::remix::{
+    DecodedSample, RemixControl, RemixSnapshot, capture_sample, decode_sample, loop_sample,
+};
 use crate::rt::{
     self, COMMAND_CAPACITY, CROSSFADER_SIDES, CellId, CellSettings, ControlEnds, CueEdit, DeckKind,
     DeckStems, DeckTrack, GridEdit, INPUT_CHANNELS, InputFeed, InputSource, InputTarget, LOOP_BARS,
-    LoopEdit, LoopPart, LoopPhase, LoopSource, LoopState, Processor, RtCommand, Span, StemSettings,
-    Stretcher, TrackAudio,
+    LoopCopy, LoopEdit, LoopPart, LoopPhase, LoopSource, LoopState, Processor, RtCommand, Span,
+    StemSettings, Stretcher, TrackAudio,
 };
 use crate::stretch::TrackStretch;
 use crate::stretch_pool::StretchPool;
@@ -125,6 +127,9 @@ pub enum EngineError {
     ExternalMixer,
     /// The deck to capture from has no track, or neither a loop nor a tempo to size one.
     NothingToCapture,
+    /// The loop recorder holds no loop it can give whole: nothing is recorded, or a pass or an
+    /// overdub is under way.
+    NoLoopToCapture,
     /// Nothing says which server the broadcast goes to.
     NoBroadcastServer,
 }
@@ -141,6 +146,9 @@ impl fmt::Display for EngineError {
             }
             Self::NothingToCapture => {
                 f.write_str("the deck has no track, or neither a loop nor a tempo to capture")
+            }
+            Self::NoLoopToCapture => {
+                f.write_str("the loop recorder has no finished loop to capture")
             }
             Self::NoBroadcastServer => f.write_str("no server is set for the broadcast"),
         }
@@ -1621,6 +1629,7 @@ impl Engine {
             | Command::RemixCellTriggerModeSet { .. }
             | Command::RemixCellReverseToggle { .. }
             | Command::RemixCellCapture { .. }
+            | Command::RemixCellCaptureRecorder { .. }
             | Command::RemixSlotPunchToggle { .. }
             | Command::RemixCellModeSet { .. }
             | Command::RemixCellBpmSet { .. }
@@ -1784,8 +1793,13 @@ impl Engine {
 
     /// Frees, on this thread, the audio the processor has stopped using.
     fn collect_retired(&mut self) {
-        while self.ends.retired.pop().is_ok() {
+        let mut copies = Vec::new();
+        while let Ok(rt::Retired(.., copy)) = self.ends.retired.pop() {
             self.swaps_in_flight = self.swaps_in_flight.saturating_sub(1);
+            copies.extend(copy);
+        }
+        for copy in copies {
+            self.finish_loop_capture(*copy);
         }
     }
 
@@ -1819,6 +1833,7 @@ impl Engine {
                 self.update_cell(deck, at, |cell| cell.reverse = !cell.reverse)?;
             }
             Command::RemixCellCapture { deck, at, from } => self.start_capture(deck, at, from)?,
+            Command::RemixCellCaptureRecorder { deck, at } => self.start_loop_capture(deck, at)?,
             Command::RemixSlotPunchToggle { deck, slot } => {
                 let on = !self.decks[deck.index()].remix.shown.punch[slot];
                 self.send(RtCommand::RemixPunch { deck, slot, on })?;
@@ -1951,6 +1966,49 @@ impl Engine {
         self.decks[deck.index()].remix.shown.loading[at.slot][at.cell] = true;
         self.loads_running += 1;
         Ok(())
+    }
+
+    /// Copies the loop of the loop recorder into a cell: the processor fills a buffer
+    /// allocated here a chunk per block and hands it back, and [`Self::finish_loop_capture`]
+    /// loads it. Refused while there is no loop to take whole.
+    fn start_loop_capture(&mut self, deck: DeckId, at: CellId) -> Result<(), EngineError> {
+        let code = u8::try_from(self.ends.shared.loop_phase.get()).unwrap_or(0);
+        if !matches!(
+            LoopPhase::from_code(code),
+            LoopPhase::Playing | LoopPhase::Paused
+        ) {
+            return Err(EngineError::NoLoopToCapture);
+        }
+        let control = &mut self.decks[deck.index()].remix;
+        control.generations[at.slot][at.cell] += 1;
+        let generation = control.generations[at.slot][at.cell];
+        let copy = Box::new(LoopCopy::new(self.rate, deck, at, generation));
+        self.send_effect_swap(RtCommand::LoopCapture { copy })?;
+        self.decks[deck.index()].remix.shown.loading[at.slot][at.cell] = true;
+        Ok(())
+    }
+
+    /// Loads a copy of the loop recorder that came back into its cell, or reports why it could
+    /// not be taken.
+    fn finish_loop_capture(&mut self, copy: LoopCopy) {
+        let LoopCopy {
+            deck,
+            at,
+            generation,
+            samples,
+            whole,
+            bpm,
+        } = copy;
+        let result = if whole {
+            loop_sample(self.rate, samples, bpm)
+        } else {
+            Err("the loop recorder holds no loop, or it changed while it was copied".to_owned())
+        };
+        // The copy is finished like a load, which counts it out.
+        self.loads_running += 1;
+        if let Some(event) = self.finish_remix(deck, at, generation, result.map(Box::new)) {
+            self.later_events.push(event);
+        }
     }
 
     /// Decodes `path` for a cell on a worker thread of its own.

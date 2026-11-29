@@ -523,7 +523,7 @@ fn drop_on_cell(cx: &mut Cx<'_>, rect: Rect, deck: DeckId, at: CellId, key_id: I
 }
 
 /// The context menu of a cell: its mode, latch or gate, reverse, the captures from the other
-/// decks and Clear. An empty cell offers the captures only.
+/// decks and from the loop recorder, and Clear. An empty cell offers the captures only.
 fn cell_menu(
     cx: &mut Cx<'_>,
     response: &egui::Response,
@@ -614,6 +614,10 @@ fn cell_menu(
             ),
         }
     }));
+    items.push(Item {
+        label: texts.get("remix.capture_recorder"),
+        action: Some(Command::RemixCellCaptureRecorder { deck, at }.into()),
+    });
     if info.is_some() {
         items.push(Item {
             label: texts.get("remix.clear"),

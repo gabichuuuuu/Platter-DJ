@@ -153,6 +153,35 @@ pub(crate) fn capture_sample(
     })
 }
 
+/// A cell from a whole copy of the loop recorder, at the rate of the engine, in loop mode and
+/// at the tempo the loop was recorded at: `docs/behavior/remix-deck.md`, *Capture*.
+pub(crate) fn loop_sample(
+    rate: SampleRate,
+    samples: Vec<f32>,
+    bpm: f64,
+) -> Result<DecodedSample, String> {
+    if samples.len() < 4 {
+        return Err("the loop recorder holds no loop".to_owned());
+    }
+    let seconds = (samples.len() / 2) as f64 / rate.as_f64();
+    Ok(DecodedSample {
+        audio: TrackAudio::new(rate, samples),
+        info: CellInfo {
+            name: LOOP_RECORDER_NAME.into(),
+            mode: CellMode::Loop,
+            bpm: Bpm::new(bpm).ok(),
+            gain_db: 0.0,
+            seconds,
+            gate: false,
+            reverse: false,
+        },
+    })
+}
+
+/// The name of a cell captured from the loop recorder. In English in both languages for now,
+/// as the engine has no texts of its own.
+pub const LOOP_RECORDER_NAME: &str = "Loop recorder";
+
 /// Decodes `path` for a cell, on the worker that loads it. The length the file declares is
 /// checked before it is decoded, and the decoded length after.
 pub(crate) fn decode_sample(

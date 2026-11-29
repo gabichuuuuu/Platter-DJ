@@ -627,8 +627,9 @@ fn process_neither_allocates_nor_frees() {
     rig.send(Command::BroadcastToggle);
     run(&mut rig, 2);
     server.join().unwrap();
-    // The loop recorder: a pass of a bar, an overdub, undo and redo, an overdub that copies
-    // the loop while an undo waits for the copy, then delete, each with its fades.
+    // The loop recorder: a pass of a bar, a copy into a cell and one an overdub cuts short,
+    // an overdub, undo and redo, an overdub that copies the loop while an undo waits for the
+    // copy, then delete, each with its fades.
     rig.send(Command::MixerModeSet {
         mode: MixerMode::Internal,
     });
@@ -639,7 +640,22 @@ fn process_neither_allocates_nor_frees() {
     });
     rig.send(Command::LoopRecorderRecord);
     run(&mut rig, 260);
+    let into = CellId::new(3, 15).expect("a cell of the grid");
     for (command, blocks) in [
+        (
+            Command::RemixCellCaptureRecorder {
+                deck: DeckId::D,
+                at: into,
+            },
+            10,
+        ),
+        (
+            Command::RemixCellCaptureRecorder {
+                deck: DeckId::D,
+                at: into,
+            },
+            0,
+        ),
         (Command::LoopRecorderRecord, 100),
         (Command::LoopRecorderRecord, 5),
         (Command::LoopRecorderUndo, 10),

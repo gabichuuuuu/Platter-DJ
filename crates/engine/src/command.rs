@@ -415,6 +415,11 @@ pub enum Command {
         at: CellId,
         from: DeckId,
     },
+    /// Copies the loop of the loop recorder into the cell.
+    RemixCellCaptureRecorder {
+        deck: DeckId,
+        at: CellId,
+    },
     /// A new loop of the slot starts where the one before had reached in its beats.
     RemixSlotPunchToggle {
         deck: DeckId,
@@ -1546,6 +1551,11 @@ pub const SPECS: &[CommandSpec] = &[
                 kind: ParamKind::Deck,
             },
         ],
+    },
+    CommandSpec {
+        id: "remix.cell.capture.recorder",
+        label: "Capture the loop recorder into a cell",
+        params: &[DECK, REMIX_SLOT, REMIX_CELL],
     },
     CommandSpec {
         id: "remix.slot.punch.toggle",
@@ -2850,6 +2860,10 @@ impl Command {
                 at: read.cell()?,
                 from: DeckId::parse(read.text("from")?)?,
             },
+            "remix.cell.capture.recorder" => Self::RemixCellCaptureRecorder {
+                deck: read.deck()?,
+                at: read.cell()?,
+            },
             "remix.slot.punch.toggle" => Self::RemixSlotPunchToggle {
                 deck: read.deck()?,
                 slot: read.index("slot", REMIX_SLOTS)?,
@@ -3094,6 +3108,7 @@ impl Command {
             Self::RemixCellTriggerModeSet { .. } => "remix.cell.trigger_mode.set",
             Self::RemixCellReverseToggle { .. } => "remix.cell.reverse.toggle",
             Self::RemixCellCapture { .. } => "remix.cell.capture",
+            Self::RemixCellCaptureRecorder { .. } => "remix.cell.capture.recorder",
             Self::RemixSlotPunchToggle { .. } => "remix.slot.punch.toggle",
             Self::RemixCellBpmSet { .. } => "remix.cell.bpm.set",
             Self::RemixCellBpmClear { .. } => "remix.cell.bpm.clear",

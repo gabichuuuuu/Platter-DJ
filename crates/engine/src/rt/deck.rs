@@ -1366,7 +1366,7 @@ fn retire(
     memory: Option<Box<TrackMemory>>,
     retired: &mut Producer<Retired>,
 ) {
-    if let Err(rtrb::PushError::Full(item)) = retired.push(Retired(track, memory, None)) {
+    if let Err(rtrb::PushError::Full(item)) = retired.push(Retired(track, memory, None, None)) {
         std::mem::forget(item);
     }
 }
