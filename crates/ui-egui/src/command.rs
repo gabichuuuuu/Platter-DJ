@@ -564,6 +564,8 @@ pub enum AppCommand {
     },
     /// Hides the earlier sessions under *History*, or shows them.
     BrowserHistoryToggle,
+    /// Shows the remix sets of the library under *Remix sets*, or hides them.
+    BrowserRemixSetsToggle,
     /// Makes a playlist of the tracks played in a session: `docs/behavior/browser.md`,
     /// *History*.
     BrowserHistoryToPlaylist {
@@ -788,6 +790,10 @@ pub enum AppCommand {
     /// Loads a remix set of the library into a deck, which becomes a remix deck.
     RemixSetLoad {
         deck: DeckId,
+        set: RemixSetId,
+    },
+    /// Deletes a remix set from the library; the files of its samples stay where they are.
+    RemixSetDelete {
         set: RemixSetId,
     },
     /// Swaps remaining and elapsed time as the large reading of a deck.
@@ -1810,6 +1816,11 @@ pub const APP_SPECS: &[CommandSpec] = &[
         params: &[],
     },
     CommandSpec {
+        id: "browser.remix_sets.toggle",
+        label: "Show or hide the remix sets",
+        params: &[],
+    },
+    CommandSpec {
         id: "browser.history.to_playlist",
         label: "Save a history as a playlist",
         params: &[number("session", 1.0, MAX_NODE_ID)],
@@ -2158,6 +2169,11 @@ pub const APP_SPECS: &[CommandSpec] = &[
         id: "remix.set.load",
         label: "Load a remix set",
         params: &[DECK, number("set", 1.0, MAX_NODE_ID)],
+    },
+    CommandSpec {
+        id: "remix.set.delete",
+        label: "Delete a remix set",
+        params: &[number("set", 1.0, MAX_NODE_ID)],
     },
     CommandSpec {
         id: "deck.time_display.toggle",
@@ -2553,6 +2569,7 @@ impl AppCommand {
                 folder: NodeId::new(read.integer("folder")?),
             },
             "browser.history.toggle" => Self::BrowserHistoryToggle,
+            "browser.remix_sets.toggle" => Self::BrowserRemixSetsToggle,
             "browser.history.to_playlist" => Self::BrowserHistoryToPlaylist {
                 session: SessionId::new(read.integer("session")?),
             },
@@ -2775,6 +2792,9 @@ impl AppCommand {
                 deck: read.deck()?,
                 set: RemixSetId::new(read.integer("set")?),
             },
+            "remix.set.delete" => Self::RemixSetDelete {
+                set: RemixSetId::new(read.integer("set")?),
+            },
             "deck.time_display.toggle" => Self::DeckTimeDisplayToggle { deck: read.deck()? },
             "deck.notice.dismiss" => Self::DeckNoticeDismiss { deck: read.deck()? },
             "deck.page.set" => Self::DeckPageSet {
@@ -2877,6 +2897,7 @@ impl AppCommand {
             Self::BrowserHistorySelect { .. } => "browser.history.select",
             Self::BrowserFolderToggle { .. } => "browser.folder.toggle",
             Self::BrowserHistoryToggle => "browser.history.toggle",
+            Self::BrowserRemixSetsToggle => "browser.remix_sets.toggle",
             Self::BrowserHistoryToPlaylist { .. } => "browser.history.to_playlist",
             Self::BrowserHistoryExport { .. } => "browser.history.export",
             Self::BrowserHistoryDelete { .. } => "browser.history.delete",
@@ -2943,6 +2964,7 @@ impl AppCommand {
             Self::RemixSetName { .. } => "remix.set.name",
             Self::RemixSetSave { .. } => "remix.set.save",
             Self::RemixSetLoad { .. } => "remix.set.load",
+            Self::RemixSetDelete { .. } => "remix.set.delete",
             Self::DeckTimeDisplayToggle { .. } => "deck.time_display.toggle",
             Self::DeckNoticeDismiss { .. } => "deck.notice.dismiss",
             Self::DeckPageSet { .. } => "deck.page.set",

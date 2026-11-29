@@ -6,7 +6,8 @@
 #![allow(clippy::unwrap_used)]
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
-use platter_library::NodeId;
+use platter_core::DeckId;
+use platter_library::{NodeId, RemixSetId};
 use platter_ui_egui::collection::TagWriting;
 use platter_ui_egui::command::{
     Action, AppCommand, BrowserNode, DetailField, DetailFields, DetailsThen,
@@ -1227,4 +1228,55 @@ fn covers_are_drawn_in_the_rows_and_in_the_header_of_a_deck() {
     let first = stage.scene.browser.rows[0].path.clone();
     stage.scene.browser.covers.insert(first, cover(99));
     stage.frame(Vec::new());
+}
+
+/// `docs/behavior/remix-deck.md`, *Remix sets*.
+#[test]
+fn a_remix_set_of_the_tree_loads_into_a_deck_and_is_deleted_after_a_question() {
+    let mut stage = Stage::new(sample::remix_deck());
+    // Scrolled past *History* and its earlier sessions.
+    stage.shell.state.browser.tree_scroll = 8.0 * 27.0;
+    stage.frame(Vec::new());
+    // *Warm-up tools*, the first set, is the row under *Remix sets*.
+    let heading = stage
+        .shell
+        .controls()
+        .iter()
+        .find(|control| {
+            control.command == "browser.remix_sets.toggle" && control.kind == ControlKind::Keys
+        })
+        .unwrap()
+        .rect
+        .center();
+    let row = heading + egui::vec2(0.0, 27.0);
+    // The header of the remix deck offers the sets too.
+    let before = stage.controls("remix.set.load").len();
+    let opened = stage.click(row, PointerButton::Secondary);
+    assert!(app(&opened).is_empty(), "{opened:?}");
+    assert!(stage.menu_open());
+    // One item for each deck of the layout, then the delete.
+    let loads = stage.controls("remix.set.load")[before..].to_vec();
+    assert_eq!(loads.len(), 4);
+    assert_eq!(
+        app(&stage.click(loads[2], PointerButton::Primary)),
+        [AppCommand::RemixSetLoad {
+            deck: DeckId::C,
+            set: RemixSetId::new(1),
+        }]
+    );
+
+    stage.click(row, PointerButton::Secondary);
+    for _ in 0..4 {
+        stage.key(Key::ArrowDown, Modifiers::NONE);
+    }
+    let asked = stage.key(Key::Enter, Modifiers::NONE);
+    assert!(app(&asked).is_empty(), "{asked:?}");
+    assert!(stage.menu_open());
+    let delete = stage.control("remix.set.delete").unwrap();
+    assert_eq!(
+        app(&stage.click(delete, PointerButton::Primary)),
+        [AppCommand::RemixSetDelete {
+            set: RemixSetId::new(1)
+        }]
+    );
 }

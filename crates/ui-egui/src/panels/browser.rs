@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use egui::{Align2, CornerRadius, EventFilter, Key, Pos2, Rect, Role, Sense, WidgetInfo};
 use platter_core::DeckId;
 use platter_engine::Command;
-use platter_library::{NodeId, SessionId};
+use platter_library::{NodeId, RemixSetId, SessionId};
 
 use crate::collection::TagWriting;
 use crate::command::{
@@ -21,7 +21,7 @@ use crate::icons::Glyph;
 use crate::keys::{self, KeyNotation};
 use crate::model::{
     BrowserView, CollectionView, CoverImage, FileRow, ImportOutcome, PlaylistFileOutcome,
-    PlaylistRow, RowKind, SessionRow, TreeRow, View,
+    PlaylistRow, RemixSetRow, RowKind, SessionRow, TreeRow, View,
 };
 use crate::paint;
 use crate::panels::waveform::deck_color;
@@ -247,6 +247,10 @@ pub enum MenuTarget {
     Session(SessionId),
     /// The question before the history of a session is deleted.
     ConfirmSessionDelete(SessionId),
+    /// A remix set of the library.
+    RemixSet(RemixSetId),
+    /// The question before a remix set is deleted.
+    ConfirmRemixSetDelete(RemixSetId),
 }
 
 /// Whether Shift+F10, the key of the context menu, was pressed in this frame.
@@ -742,8 +746,24 @@ fn context_menu(
             .iter()
             .find(|row| row.id == session)
             .map(|row| texts.format("browser.confirm_delete_history", &[("session", &row.label)])),
+        MenuTarget::ConfirmRemixSetDelete(set) => collection
+            .remix_sets
+            .iter()
+            .find(|row| row.id == set)
+            .map(|row| texts.format("browser.confirm_delete_set", &[("set", &row.name)])),
         _ => None,
     };
+    let load_set_labels: Vec<(DeckId, String)> = options
+        .decks
+        .iter()
+        .map(|deck| {
+            let letter = deck.letter().to_string();
+            (
+                *deck,
+                texts.format("browser.menu_load_set", &[("deck", &letter)]),
+            )
+        })
+        .collect();
     // The colours by number and the ratings by their stars, for the menus that set them.
     let colour_labels: Vec<String> = (1..=8)
         .map(|number: u8| texts.format("browser.colour_number", &[("number", &number.to_string())]))
@@ -1103,6 +1123,50 @@ fn context_menu(
             }
             (entries, id(("tree-session", session)))
         }
+        MenuTarget::RemixSet(set) => {
+            let mut entries: Vec<_> = load_set_labels
+                .iter()
+                .map(|(deck, label)| {
+                    (
+                        Item {
+                            label,
+                            action: Some(AppCommand::RemixSetLoad { deck: *deck, set }.into()),
+                        },
+                        Then::Nothing,
+                    )
+                })
+                .collect();
+            entries.push((
+                Item {
+                    label: texts.get("browser.menu_delete_set"),
+                    action: None,
+                },
+                Then::Menu(MenuTarget::ConfirmRemixSetDelete(set)),
+            ));
+            (entries, id(("tree-remix-set", set)))
+        }
+        MenuTarget::ConfirmRemixSetDelete(set) => match question.as_deref() {
+            Some(question) => (
+                vec![
+                    (
+                        Item {
+                            label: question,
+                            action: Some(AppCommand::RemixSetDelete { set }.into()),
+                        },
+                        Then::Nothing,
+                    ),
+                    (
+                        Item {
+                            label: texts.get("browser.keep_set"),
+                            action: None,
+                        },
+                        Then::Nothing,
+                    ),
+                ],
+                id(("tree-remix-set", set)),
+            ),
+            None => return false,
+        },
         MenuTarget::ConfirmSessionDelete(session) => match question.as_deref() {
             Some(question) => (
                 vec![
@@ -1694,7 +1758,54 @@ fn library_rows<'a>(
             );
         }
     }
+    // The remix sets of the library, below the history.
+    let open = browser.remix_sets_open;
+    rows.push(LibraryRow::Node(Box::new(remix_sets_node(
+        cx,
+        collection,
+        (!collection.remix_sets.is_empty()).then_some(open),
+    ))));
+    if open {
+        rows.extend(
+            collection
+                .remix_sets
+                .iter()
+                .map(|row| LibraryRow::Node(Box::new(remix_set_node(row)))),
+        );
+    }
     rows
+}
+
+/// *Remix sets*, with a chevron while the library keeps one.
+fn remix_sets_node<'a>(cx: &Cx<'a>, collection: &CollectionView, open: Option<bool>) -> Node<'a> {
+    Node {
+        id: id("tree-remix-sets"),
+        glyph: Glyph::Grid,
+        name: cx.texts.get("browser.remix_sets"),
+        depth: 0,
+        count: Some(collection.remix_sets.len()),
+        current: false,
+        action: None,
+        menu: None,
+        takes: None,
+        open: open.map(|open| (open, Turn::RemixSets)),
+    }
+}
+
+/// A remix set: its name and the cells that hold a sample; its menu loads it into a deck.
+fn remix_set_node(row: &RemixSetRow) -> Node<'_> {
+    Node {
+        id: id(("tree-remix-set", row.id)),
+        glyph: Glyph::Grid,
+        name: &row.name,
+        depth: 1,
+        count: Some(row.cells),
+        current: false,
+        action: None,
+        menu: Some(MenuTarget::RemixSet(row.id)),
+        takes: None,
+        open: None,
+    }
 }
 
 fn preparation_node<'a>(cx: &Cx<'a>, collection: &CollectionView) -> Node<'a> {
@@ -1823,6 +1934,7 @@ struct Node<'a> {
 enum Turn {
     Folder(NodeId),
     History,
+    RemixSets,
 }
 
 impl Turn {
@@ -1830,6 +1942,7 @@ impl Turn {
         match self {
             Self::Folder(folder) => AppCommand::BrowserFolderToggle { folder },
             Self::History => AppCommand::BrowserHistoryToggle,
+            Self::RemixSets => AppCommand::BrowserRemixSetsToggle,
         }
     }
 }

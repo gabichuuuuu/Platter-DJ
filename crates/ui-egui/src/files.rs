@@ -277,6 +277,8 @@ pub struct FileBrowser {
     /// sessions.
     closed_folders: BTreeSet<NodeId>,
     history_closed: bool,
+    /// *Remix sets* shows the sets under it.
+    remix_sets_open: bool,
     /// The folder of the mix recorder, for *Recordings*.
     recordings: Option<PathBuf>,
     analysis: Option<AnalysisStatus>,
@@ -313,6 +315,7 @@ impl FileBrowser {
             columns: ListColumn::SHOWN_AT_FIRST.to_vec(),
             closed_folders: BTreeSet::new(),
             history_closed: false,
+            remix_sets_open: false,
             recordings: None,
             analysis: None,
             problem: None,
@@ -527,6 +530,19 @@ impl FileBrowser {
                 }
             }
             AppCommand::BrowserHistoryToggle => self.history_closed = !self.history_closed,
+            AppCommand::BrowserRemixSetsToggle => self.remix_sets_open = !self.remix_sets_open,
+            _ => {}
+        }
+    }
+
+    /// The commands of the menu of a remix set.
+    fn remix_set(&mut self, command: &AppCommand) {
+        let Some(collection) = &mut self.collection else {
+            return;
+        };
+        match command {
+            AppCommand::RemixSetLoad { deck, set } => collection.load_remix_set(*deck, *set),
+            AppCommand::RemixSetDelete { set } => collection.delete_remix_set(*set),
             _ => {}
         }
     }
@@ -1020,7 +1036,8 @@ impl FileBrowser {
             AppCommand::BrowserSort { column } => self.sort(*column),
             AppCommand::BrowserColumnToggle { .. }
             | AppCommand::BrowserFolderToggle { .. }
-            | AppCommand::BrowserHistoryToggle => self.arrange(command),
+            | AppCommand::BrowserHistoryToggle
+            | AppCommand::BrowserRemixSetsToggle => self.arrange(command),
             AppCommand::LibraryImportFolder { path } => {
                 if let Some(collection) = &mut self.collection {
                     collection.import(path.clone());
@@ -1031,10 +1048,8 @@ impl FileBrowser {
                     collection.stop_import();
                 }
             }
-            AppCommand::RemixSetLoad { deck, set } => {
-                if let Some(collection) = &mut self.collection {
-                    collection.load_remix_set(*deck, *set);
-                }
+            AppCommand::RemixSetLoad { .. } | AppCommand::RemixSetDelete { .. } => {
+                self.remix_set(command);
             }
             AppCommand::BrowserPlaylistCreate { folder, item, name } => {
                 if let Some(collection) = &mut self.collection {
@@ -1253,6 +1268,7 @@ impl FileBrowser {
             pictures: self.pictures.clone(),
             closed_folders: self.closed_folders.iter().copied().collect(),
             history_open: !self.history_closed,
+            remix_sets_open: self.remix_sets_open,
             recordings: self.recordings.clone(),
             // The collection and the playlists name themselves; the panel draws their names.
             crumbs: if self.showing_library {

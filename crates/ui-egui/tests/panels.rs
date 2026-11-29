@@ -16,7 +16,7 @@ use platter_core::{CueKind, DeckId, HotcueSlot, Stem};
 use platter_engine::{
     CellId, ClockMode, Command, DeckKind, EffectKind, LoopPhase, MixerMode, UnitMode,
 };
-use platter_library::{MAX_RULES, NodeId, SessionId};
+use platter_library::{MAX_RULES, NodeId, RemixSetId, SessionId};
 use platter_ui_egui::command::NewItem;
 use platter_ui_egui::command::{
     APP_SPECS, Action, AppCommand, DeckLayout, DeckPage, SettingsPage, WaveColour,
@@ -320,6 +320,20 @@ fn states() -> Vec<State> {
     // The field that names the set of deck B to save it.
     let mut remix_naming = state("remix-naming", sample::two_deck_remix(), None);
     remix_naming.remix_naming = Some(DeckId::B);
+    // The tree scrolled down to the remix sets, with the menu of one and the question before
+    // it is deleted.
+    let mut sets = state("remix-sets", sample::two_deck_remix(), None);
+    sets.tree_scroll = 8.0 * 27.0;
+    let mut set_menu = state("remix-set-menu", sample::two_deck_remix(), None);
+    set_menu.menu = Some(BrowserMenu {
+        target: MenuTarget::RemixSet(RemixSetId::new(1)),
+        at: egui::pos2(120.0, 660.0),
+    });
+    let mut confirm_set = state("confirm-remix-set", sample::two_deck_remix(), None);
+    confirm_set.menu = Some(BrowserMenu {
+        target: MenuTarget::ConfirmRemixSetDelete(RemixSetId::new(1)),
+        at: egui::pos2(120.0, 660.0),
+    });
     // A live deck in each layout: deck C of four, deck A of two.
     let live = state("live-deck", sample::live_deck(), None);
     let two_deck_live = state("two-deck-live", sample::two_deck_live(), None);
@@ -408,6 +422,9 @@ fn states() -> Vec<State> {
         remix,
         two_deck_remix,
         remix_naming,
+        sets,
+        set_menu,
+        confirm_set,
         live,
         two_deck_live,
         stem_entry,
@@ -1500,6 +1517,10 @@ fn data_of(scene: &Scene) -> BTreeSet<String> {
     data.insert("\u{2022}".repeat(8));
     // The MIDI outputs the Sync page offers for the clock.
     data.extend(scene.settings.clock_outputs.iter().cloned());
+    // The names of the remix sets of the library.
+    if let Some(collection) = &scene.browser.collection {
+        data.extend(collection.remix_sets.iter().map(|set| set.name.clone()));
+    }
     // The names of the samples in the cells of the remix decks.
     for deck in &scene.engine.decks {
         data.extend(
