@@ -815,6 +815,7 @@ fn remix_grid() -> RemixSnapshot {
     remix.waiting = [None, Some(1), None, None];
     remix.muted[1] = true;
     remix.punch[2] = true;
+    remix.key_lock[1] = true;
     remix.volume = [1.0, 0.8, 0.6, 0.9];
     remix.quantize = Some(4);
     remix

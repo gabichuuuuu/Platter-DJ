@@ -24,4 +24,23 @@ pub trait Stretch: Send {
     /// play against that tempo is brought to the nearest it can; the tempo is kept. `None`
     /// when it is not ready, past the end of the track or at a tempo it cannot play.
     fn next(&mut self, track: &[f32], tempo: f64, pitch: f64) -> Option<(Frame, f64)>;
+
+    /// For a stretch that serves several samples in turn, the sample the next [`Self::seek`]
+    /// plays and how it reads it. A stretch of one track has nothing to choose.
+    fn choose(&mut self, _source: Source) {}
+}
+
+/// A sample a stretch that serves several plays, as the slot of a remix deck asks for it: the
+/// frames of the stretch are frames of the output, read from the sample at `rate_ratio` frames
+/// of the sample each.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Source {
+    /// Which of the samples.
+    pub part: usize,
+    /// Starts again at its beginning when it ends.
+    pub looped: bool,
+    /// Read from its end to its beginning.
+    pub reverse: bool,
+    /// Rate of the sample over the rate of the output.
+    pub rate_ratio: f64,
 }

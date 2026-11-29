@@ -559,6 +559,18 @@ pub enum RtCommand {
         slot: usize,
         on: bool,
     },
+    /// The slot keeps the pitch of its cells whatever their speed.
+    RemixKeyLock {
+        deck: DeckId,
+        slot: usize,
+        on: bool,
+    },
+    /// The stretch key lock plays the cells of a slot through; the one before goes back.
+    RemixStretch {
+        deck: DeckId,
+        slot: usize,
+        stretch: Option<Stretcher>,
+    },
     /// Beats of the boundary the cells start and stop on; `None` starts them at once.
     RemixQuantize {
         deck: DeckId,
@@ -773,6 +785,7 @@ pub struct Retired(
     pub Option<Box<TrackMemory>>,
     pub Option<Box<Effect>>,
     pub Option<Box<LoopCopy>>,
+    pub Option<Stretcher>,
 );
 
 /// What changed in a deck that the control side keeps a copy of: each part is there when it

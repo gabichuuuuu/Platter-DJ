@@ -315,6 +315,17 @@ impl Processor {
             RtCommand::RemixCue { deck, slot, on } => {
                 self.channels[deck.index()].grid.set_cue(slot, on);
             }
+            RtCommand::RemixKeyLock { deck, slot, on } => {
+                self.channels[deck.index()].grid.set_key_lock(slot, on);
+            }
+            RtCommand::RemixStretch {
+                deck,
+                slot,
+                stretch,
+            } => {
+                let grid = &mut self.channels[deck.index()].grid;
+                grid.set_stretch(slot, stretch, &mut self.retired);
+            }
             RtCommand::RemixQuantize { deck, beats } => {
                 self.channels[deck.index()].grid.set_quantize(beats);
             }
@@ -466,7 +477,8 @@ impl Processor {
     fn retire_copy(&mut self, copy: Option<Box<LoopCopy>>) {
         if let Some(copy) = copy
             && let Err(rtrb::PushError::Full(item)) =
-                self.retired.push(Retired(None, None, None, Some(copy)))
+                self.retired
+                    .push(Retired(None, None, None, Some(copy), None))
         {
             std::mem::forget(item);
         }

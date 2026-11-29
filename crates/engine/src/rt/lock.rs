@@ -7,7 +7,7 @@
 use std::fmt;
 
 use platter_dsp::Frame;
-use platter_dsp::stretch::Stretch;
+use platter_dsp::stretch::{Source, Stretch};
 
 /// Time from a jump to the moment the stretch takes over. Its work after a seek is about 310
 /// steps, spread one step every so many frames so that it ends with a third of this time to
@@ -146,6 +146,20 @@ impl KeyLock {
         self.state = if self.on { State::Waiting } else { State::Off };
         self.tail_length = 0;
         std::mem::replace(&mut self.stretch, stretch)
+    }
+
+    /// For a stretch that serves several samples, the one it plays from the next jump on.
+    pub fn choose(&mut self, source: Source) {
+        if let Some(stretch) = &mut self.stretch {
+            stretch.0.choose(source);
+        }
+    }
+
+    /// A new sound starts at `position`: the stretch starts again there, and what it went on to
+    /// play before, taken with [`Self::turn_back`], is kept for the fade of the sound before.
+    pub fn start_at(&mut self, position: f64) {
+        self.expected = position;
+        self.silence();
     }
 
     /// Nothing of the deck sounds: the stretch starts again when it does.
