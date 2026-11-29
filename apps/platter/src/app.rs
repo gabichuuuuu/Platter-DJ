@@ -46,7 +46,7 @@ use crate::config::{
     MAX_CONTROLLERS, MAX_MUSIC_FOLDERS, SETTINGS_FILE, Settings, TEMPO_RANGE_PERCENTS,
 };
 use crate::keeping::{Keeping, SETTLE};
-use crate::manager::Document;
+use crate::manager::{Document, Learned};
 use crate::midi;
 use crate::starting::{Next, Starting};
 
@@ -1021,18 +1021,22 @@ impl PlatterApp {
             if self.manager.learning && self.manager.selected == Some(*index) {
                 // While Learn is on, the messages of the controller name controls instead
                 // of acting.
-                if let Some(midi) = controller.take_learned() {
+                if let Some(learned) = controller.take_learned() {
                     self.last_midi = Some(Instant::now());
                     let binding = self.manager.binding;
                     if let (Some(document), Some(binding)) =
                         (self.manager.documents.get_mut(*index), binding)
-                        && document.learn(binding, &midi)
+                        && match learned {
+                            Learned::Midi(midi) => document.learn(binding, &midi),
+                            Learned::Hid(change) => document.learn_hid(binding, change),
+                        }
                     {
                         self.manager.pending_write = true;
                     }
                 }
                 continue;
             }
+            controller.end_learning();
             let (actions, taken, left) = controller.take();
             more |= left;
             if taken > 0 {

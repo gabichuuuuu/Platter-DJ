@@ -4,7 +4,7 @@
 //! Behaviour note: `docs/behavior/controllers.md`, section *In the application*; the
 //! choices: `docs/decisions/0026-midi-in-the-application.md`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::Read;
 use std::path::Path;
@@ -14,6 +14,8 @@ use platter_control::{Arg, Emit, MAX_FILE_BYTES, Mapper, Mapping, MappingError};
 use platter_device_io::{HidDevice, HidError, HidInput, Input, Messages, PortError, Reports};
 use platter_engine::command::{Args, CommandError, ParamKind, Value};
 use platter_ui_egui::command::Action;
+
+use crate::manager::{Learned, learned_hid};
 
 /// Messages an input holds until the window takes them: a few frames of a MIDI cable at
 /// full speed, about a thousand messages a second.
@@ -229,6 +231,8 @@ impl LossReport {
 #[derive(Debug)]
 pub struct Controller {
     source: Source,
+    /// The last report of each ID a HID device sent while Learn was on.
+    learning: BTreeMap<u8, Vec<u8>>,
     translator: Translator,
     /// Commands the engine refused once; they are not written in the log again.
     refused: BTreeSet<&'static str>,
@@ -258,6 +262,7 @@ impl Controller {
         };
         Ok(Self {
             source,
+            learning: BTreeMap::new(),
             translator: Translator::new(mapping),
             refused: BTreeSet::new(),
             losses: LossReport::default(),
@@ -295,19 +300,34 @@ impl Controller {
 
     /// The control of the last message waiting now that names one, for learn mode: the
     /// messages are taken without acting.
-    pub fn take_learned(&mut self) -> Option<String> {
+    pub fn take_learned(&mut self) -> Option<Learned> {
         match &self.source {
             Source::Midi(_, messages) => messages
                 .take()
                 .take(PER_FRAME)
                 .filter_map(|message| crate::manager::learned(message.bytes()))
-                .last(),
-            // Learn mode does not read HID reports yet: they are taken without acting.
+                .last()
+                .map(Learned::Midi),
             Source::Hid(_, reports) => {
-                reports.take().take(PER_FRAME).for_each(drop);
-                None
+                let mut found = None;
+                for report in reports.take().take(PER_FRAME) {
+                    let Some(&id) = report.first() else {
+                        continue;
+                    };
+                    // The first report of an ID is what the controls stand at, not a move.
+                    if let Some(previous) = self.learning.get(&id) {
+                        found = learned_hid(previous, &report).or(found);
+                    }
+                    self.learning.insert(id, report);
+                }
+                found.map(Learned::Hid)
             }
         }
+    }
+
+    /// Forgets what the controls stood at, so the next Learn starts from them again.
+    pub fn end_learning(&mut self) {
+        self.learning.clear();
     }
 
     /// Whether a refusal of `command` by the engine is the first one, and so goes in the log.

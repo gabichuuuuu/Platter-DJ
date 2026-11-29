@@ -91,13 +91,26 @@ settings file keeps the device under `hid` in the entry of the controller, with 
 four numbers, and Platter opens it at start like a MIDI input. A device that is not there, or that
 the system keeps, leaves the controller closed with the error on the page and in the log.
 
+### Learn
+
+Learn on a HID controller works as on a MIDI one, as the manual has it work with HID controls: the
+selected assignment takes the control that moves next. Platter compares each report with the last
+one of the same ID and takes the first byte after the ID that changed: an assignment of a fader or
+an encoder (one with a parameter) gets `byte R B`, and a button gets `bit R B N`, the lowest bit of
+that byte that went on; a release, which turns no bit on, names no button. The first report of
+each ID after Learn is switched on is where the controls stand, not a move. The mapping file keeps
+the bindings of either kind, and a control learned of one kind replaces one of the other.
+
 ## Differences
 
 - **No shipped mappings.** Platter ships no mapping for any HID device: the layout of the reports of
   a controller is the vendor's, and Platter only maps a device from a public description or from what
   its user finds. Mappings are written by hand.
-- **No learn mode for HID yet**, no HID output (lights and screens), and no reading of the report
-  descriptor. While Learn is on for a HID controller its reports are taken without acting.
+- **No HID output** (lights and screens), and no reading of the report descriptor.
+- **Learn takes the first byte of a report for its ID.** For a device that numbers no report,
+  whose first byte is data, and for a fader of 16 bits (`word`), the binding is written by hand;
+  the descriptor would say which, and it is not read. Several controls that change in one report
+  give the first of them.
 - **The list of devices is read when the Controllers page opens**, like the MIDI inputs: a device
   plugged in later shows the next time.
 
@@ -113,6 +126,7 @@ the system keeps, leaves the controller closed with the error on the page and in
 
 `cargo test -p platter-control --test hid` (the bindings and reports),
 `cargo test -p platter-device-io` (the queue of reports) and `cargo test -p platter --bins`
-(a report through the mapping of the application, and the device kept in the settings file), with
+(a report through the mapping of the application, the device kept in the settings file, and
+learn from reports), with
 synthesised reports only. Listing the devices was tried on Windows x64; opening and reading a real
 controller from the page was not.
