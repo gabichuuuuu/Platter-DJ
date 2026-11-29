@@ -83,6 +83,9 @@ pub struct CellSettings {
     /// The pitch key lock plays the cell at, as a ratio of its own; without key lock the pitch
     /// follows the speed.
     pub pitch: f64,
+    /// Where the first beat of the sample is, in seconds after its start; before it when
+    /// negative. The cell starts on its beat from there.
+    pub grid: f64,
 }
 
 impl Default for CellSettings {
@@ -94,6 +97,7 @@ impl Default for CellSettings {
             gate: false,
             reverse: false,
             pitch: 1.0,
+            grid: 0.0,
         }
     }
 }
@@ -612,9 +616,11 @@ fn tempo(settings: CellSettings, bpm: f64) -> f64 {
     }
 }
 
-/// Where a cell starts: at its beginning, or its end when it plays backwards; a loop in a
-/// punched slot starts where it would be had it started on `timeline`, the beat the cell
-/// before it started on.
+/// Where a cell starts: at the first beat of its grid, or the same place from its end when it
+/// plays backwards; a loop in a punched slot starts where it would be had it started on
+/// `timeline`, the beat the cell before it started on. A loop whose grid starts before the
+/// sample starts that far before its end, going round; a one-shot cannot, and starts at its
+/// beginning.
 fn start_position(
     cell: &Cell,
     timeline: Option<f64>,
@@ -626,7 +632,12 @@ fn start_position(
         return 0.0;
     };
     let end = audio.frames() as f64;
-    let mut position = 0.0;
+    let grid = if cell.settings.grid.is_finite() {
+        cell.settings.grid * audio.rate().as_f64()
+    } else {
+        0.0
+    };
+    let mut position = grid;
     if let Some(from) = timeline
         && cell.settings.mode == CellMode::Loop
         && bpm.is_finite()
@@ -634,8 +645,12 @@ fn start_position(
         && end > 0.0
     {
         let output_frames = (beat - from).max(0.0) * 60.0 / bpm * engine_rate;
-        position = (output_frames * speed(audio, cell.settings, bpm, engine_rate)).rem_euclid(end);
+        position += output_frames * speed(audio, cell.settings, bpm, engine_rate);
     }
+    position = match cell.settings.mode {
+        CellMode::Loop if end > 0.0 => position.rem_euclid(end),
+        _ => position.clamp(0.0, (end - 1.0).max(0.0)),
+    };
     if cell.settings.reverse {
         (end - 1.0 - position).max(0.0)
     } else {

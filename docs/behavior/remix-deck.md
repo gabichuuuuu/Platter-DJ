@@ -138,7 +138,7 @@ Every action is a command:
 | --- | --- |
 | `deck.type.set` | `type` `track`, `live` or `remix`; also chosen on the Input page of the preferences |
 | `remix.cell.load` | `deck`, `slot` 1 to 4, `cell` 1 to 16, `path`: decodes the file into the cell |
-| `remix.cell.restore` | `deck`, `slot`, `cell`, `path`, `mode` `loop` or `one_shot`, `bpm` 0 (its own speed) or 20 to 400, `db` -12 to 12, `trigger` `latch` or `gate`, `play` `forward` or `reverse`, `semitones` -12 to 12: decodes a file of a saved set with the settings the set kept |
+| `remix.cell.restore` | `deck`, `slot`, `cell`, `path`, `mode` `loop` or `one_shot`, `bpm` 0 (its own speed) or 20 to 400, `db` -12 to 12, `trigger` `latch` or `gate`, `play` `forward` or `reverse`, `semitones` -12 to 12, `grid_ms` -1 000 to 1 000: decodes a file of a saved set with the settings the set kept |
 | `remix.cell.clear` | Empties the cell, stopping it first |
 | `remix.cell.trigger` | Starts the cell on the next boundary |
 | `remix.cell.mode.set` | `mode` `loop` or `one_shot` |
@@ -161,6 +161,7 @@ Every action is a command:
 | `remix.slot.punch.toggle` | Switches the punch mode of the slot |
 | `remix.slot.keylock.toggle` | Switches the key lock of the slot |
 | `remix.cell.pitch.set` | `semitones` -12 to 12, rounded to whole semitones: the pitch of the cell under key lock |
+| `remix.cell.grid.set` | `ms` -1 000 to 1 000: where the first beat of the sample is, after its start or, negative, before it (*Grid of a cell*) |
 | `remix.quantize.set` | `beats` `none`, `1`, `2`, `4`, `8` or `16` |
 | `remix.page.set` | `page` 1 to 4: the four cells of each slot the face shows; kept for the session |
 | `remix.set.name` | `deck`: opens the field that names the set to save |
@@ -231,7 +232,7 @@ Platter can read would be of no use.
 
 With **auto-save** on, the set a deck saved or loaded last, during this run, is saved again under
 its name whenever what it would keep changes: a sample loaded into a cell or taken out, a mode, a
-tempo, a gain, gate, reverse or a pitch. The save waits until the cells have stayed as they are
+tempo, a gain, gate, reverse, a pitch or the grid. The save waits until the cells have stayed as they are
 for a second and no cell is still loading, so a gain turned over a second is saved once, at its
 end; a set just loaded is not saved again until something in it changes. A change that has not
 settled when Platter closes is saved as it closes. A deck that neither saved nor loaded a set has
@@ -281,8 +282,19 @@ Platter they stay on the deck, as the DJ left them, until a save by hand.
   not say how it starts. Platter keeps a slot out of the effects until its FX key is on, so an
   effect switched on for a track does not reach a sample by surprise; before this key existed every
   slot went through the effects.
-- **Not yet:** colours, and moving the
-  beatgrid of a cell. A capture is
+- **Grid of a cell.** The manual, *Overview*, *Advanced Panel on the Remix Deck*, and *Advanced
+  Usage Tutorials*, *Creating Remix Sets*, *Correcting Sample Beatgrid* (read 29 Nov 2026), moves
+  the beatgrid of a sample left and right and gives its tempo minor steps, which stretch or narrow
+  the grid; it names no step and no unit. `remix.cell.grid.set` puts the first beat of the sample
+  -1 000 to 1 000 ms after its start, and the menu of the cell moves it 10 ms left or right, finer
+  than a sixteenth at any tempo a DJ plays. A cell starts on the beat of the clock from that place:
+  later in the sample when it is positive, so a sample with silence or an upbeat before its first
+  beat lands on the beat; when it is negative a loop starts that far before its end and goes round,
+  and a one-shot, which cannot start before its sample, starts at its beginning. Reversed, the
+  same place is counted from the end. Under punch the place counts the run from there. The tempo
+  of a cell is set by `remix.cell.bpm.set`, any tempo from 20 to 400, with no control
+  on the screen yet. A set keeps the grid.
+- **Not yet:** colours. A capture is
   chosen in the menu of the cell, where the manual drags the title of the deck onto the cell. The grid is empty when Platter starts and the type of a remix deck is
   not kept in the settings: it starts as a track deck. A restart of the engine, on a change of
   audio device, empties the grid too; the deck stays a remix deck.
@@ -303,7 +315,7 @@ Platter they stay on the deck, as the DJ left them, until a save by hand.
 
 - **Two preferences of the manual are left out.** Starting the deck on a trigger does not apply,
   as a remix deck has no transport; one-shots ignoring the punch mode is how Platter always plays
-  them. Saving an edited set by itself is left for later; a set is saved by hand.
+  them. Saving an edited set by itself is the preference of auto-save, under *Sets*.
 
 ## Edge cases
 

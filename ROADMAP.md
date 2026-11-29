@@ -151,8 +151,8 @@ Where it stands:
   `docs/decisions/0042-remix-deck.md`, `docs/decisions/0049-remix-sets.md`, `RemixGrid` in
   `docs/design/DESIGN.md`), and key lock per slot with the pitch of a cell under it
   (`docs/decisions/0050-remix-slot-key-lock.md`), and sets exported as a folder and imported back
-  (`docs/decisions/0051-remix-set-files.md`). Still to do: colours of the cells, and moving the
-  beatgrid of a cell.
+  (`docs/decisions/0051-remix-set-files.md`), and the grid of a cell moved. Still to do: colours
+  of the cells, which `docs/design/` does not give.
 - **Pattern player, done.** A mode of an effect unit with four kits of synthesised sounds, eight
   patterns, sixteen steps for each voice, pitch, decay and ducking by the kick, in time with the
   master clock (`docs/behavior/pattern-player.md`, `EffectUnit` in `docs/design/DESIGN.md`).

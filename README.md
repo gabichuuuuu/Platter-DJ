@@ -183,7 +183,8 @@ Everything known to be missing, unfinished or not yet listened to.
   library; the tree of the browser lists the sets, their menu loads, exports or deletes one, a
   set exported as a folder is imported back, and a preference saves a set again on each
   change. A slot can keep the pitch of its cells with key
-  lock, on the key lock threads, and a cell can be shifted by semitones under it; nobody has
+  lock, on the key lock threads, and a cell can be shifted by semitones under it and have the
+  grid of its sample moved; nobody has
   listened to the cells with real samples
   (`docs/behavior/remix-deck.md`).
 - Key lock softens the attack of kicks, the first milliseconds after a jump play with the

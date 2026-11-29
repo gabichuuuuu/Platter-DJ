@@ -3047,9 +3047,9 @@ fn the_remix_decks_page_switches_its_two_preferences() {
     );
 }
 
-/// The context menu of a cell that holds a sample sets its mode, latch or gate and direction,
-/// captures from the other decks and the loop recorder and clears it; that of an empty cell
-/// only captures.
+/// The context menu of a cell that holds a sample sets its mode, latch or gate, direction,
+/// pitch and grid, captures from the other decks and the loop recorder and clears it; that of an
+/// empty cell only captures.
 #[test]
 fn the_menu_of_a_cell_offers_what_applies_to_it() {
     let menu_of = |index: usize| {
@@ -3069,6 +3069,8 @@ fn the_menu_of_a_cell_offers_what_applies_to_it() {
         "remix.cell.mode.set",
         "remix.cell.trigger_mode.set",
         "remix.cell.reverse.toggle",
+        "remix.cell.pitch.set",
+        "remix.cell.grid.set",
         "remix.cell.capture.recorder",
         "remix.cell.clear",
     ] {

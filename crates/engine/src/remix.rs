@@ -34,6 +34,9 @@ pub struct CellInfo {
     /// Semitones key lock shifts the cell by, -12 to 12; heard only with the key lock of its
     /// slot on.
     pub pitch: f64,
+    /// Where the first beat of the sample is, in milliseconds after its start, -1 000 to
+    /// 1 000: `remix.cell.grid.set`.
+    pub grid_ms: f64,
 }
 
 /// How a cell of a saved set plays, given back to it when the set is loaded:
@@ -47,6 +50,8 @@ pub struct CellRestore {
     pub reverse: bool,
     /// Semitones, -12 to 12; rounded to whole ones when restored.
     pub pitch: f64,
+    /// Milliseconds, -1 000 to 1 000.
+    pub grid_ms: f64,
 }
 
 impl CellInfo {
@@ -58,6 +63,7 @@ impl CellInfo {
         self.gate = restore.gate;
         self.reverse = restore.reverse;
         self.pitch = restore.pitch.round();
+        self.grid_ms = restore.grid_ms;
     }
 
     pub(crate) fn settings(&self) -> CellSettings {
@@ -68,6 +74,7 @@ impl CellInfo {
             gate: self.gate,
             reverse: self.reverse,
             pitch: 2f64.powf(self.pitch / 12.0),
+            grid: self.grid_ms / 1000.0,
         }
     }
 }
@@ -217,6 +224,7 @@ pub(crate) fn capture_sample(
             gate: false,
             reverse: false,
             pitch: 0.0,
+            grid_ms: 0.0,
         },
     })
 }
@@ -246,6 +254,7 @@ pub(crate) fn loop_sample(
             gate: false,
             reverse: false,
             pitch: 0.0,
+            grid_ms: 0.0,
         },
     })
 }
@@ -369,6 +378,7 @@ pub(crate) fn decode_sample(
             gate: false,
             reverse: false,
             pitch: 0.0,
+            grid_ms: 0.0,
         },
     })
 }

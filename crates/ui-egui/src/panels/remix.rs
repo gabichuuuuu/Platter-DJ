@@ -11,7 +11,8 @@ use egui::{
 };
 use platter_core::DeckId;
 use platter_engine::{
-    CellId, CellInfo, CellMode, Command, MAX_CELL_PITCH, REMIX_QUANTIZE_BEATS, RemixSnapshot,
+    CellId, CellInfo, CellMode, Command, MAX_CELL_GRID_MS, MAX_CELL_PITCH, REMIX_QUANTIZE_BEATS,
+    RemixSnapshot,
 };
 
 use crate::command::{Action, AppCommand};
@@ -42,6 +43,9 @@ const BAR_HEIGHT: f32 = 10.0;
 const STRIP_HEIGHT: f32 = 2.0 * KEY_HEIGHT + 2.0 * 2.0 + BAR_HEIGHT;
 const STRIP_KEY: f32 = 20.0;
 const MAX_CELL_HEIGHT: f32 = 44.0;
+/// Milliseconds the grid of a cell moves by from its menu. The manual gives no step; 10 ms is
+/// finer than a sixteenth at any tempo a DJ plays.
+const GRID_STEP_MS: f64 = 10.0;
 const BADGE: f32 = 22.0;
 const TITLE_HEIGHT: f32 = 18.0;
 const TAG_WIDTH: f32 = 46.0;
@@ -750,6 +754,20 @@ fn cell_menu(
                 .collect()
         })
         .unwrap_or_default();
+    // The first beat of the sample a step earlier or later, within the range.
+    let grids: Vec<(f64, String)> = info
+        .map(|info| {
+            [
+                (-GRID_STEP_MS, "remix.grid_left"),
+                (GRID_STEP_MS, "remix.grid_right"),
+            ]
+            .into_iter()
+            .map(|(step, key)| ((info.grid_ms + step).round(), key))
+            .filter(|(to, _)| to.abs() <= MAX_CELL_GRID_MS)
+            .map(|(to, key)| (to, texts.format(key, &[("ms", &format!("{to:+}"))])))
+            .collect()
+        })
+        .unwrap_or_default();
     let mut items: Vec<Item<'_>> = Vec::new();
     if let Some(info) = info {
         let (mode, mode_label) = match info.mode {
@@ -794,6 +812,12 @@ fn cell_menu(
                     }
                     .into(),
                 ),
+            });
+        }
+        for (ms, label) in &grids {
+            items.push(Item {
+                label,
+                action: Some(Command::RemixCellGridSet { deck, at, ms: *ms }.into()),
             });
         }
     }

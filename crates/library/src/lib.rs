@@ -192,6 +192,8 @@ pub struct RemixSetCell {
     pub reverse: bool,
     /// Semitones key lock shifts the cell by.
     pub pitch: f64,
+    /// Where the first beat of the sample is, in milliseconds after its start.
+    pub grid_ms: f64,
 }
 
 /// A remix set as the browser lists it.
