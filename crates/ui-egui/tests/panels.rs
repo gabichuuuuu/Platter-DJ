@@ -41,7 +41,8 @@ const CLOSE: char = '\u{27e7}';
 #[derive(Clone)]
 struct State {
     name: &'static str,
-    scene: Scene,
+    /// On the heap: the sixty states built at once would not fit on the stack of a test.
+    scene: Box<Scene>,
     page: Option<SettingsPage>,
     notices: [Option<DeckNotice>; 2],
     /// The page of the advanced panel each deck shows.
@@ -54,7 +55,7 @@ struct State {
     naming: Option<Naming>,
     /// How far the tree is scrolled, so the folders of the explorer below the library show.
     tree_scroll: f32,
-    /// How far the Mixer page of the preferences is scrolled.
+    /// How far the Mixer page, or the Broadcasting page, of the preferences is scrolled.
     page_scroll: f32,
     /// The maintenance of the collection is open, and asks before removing.
     maintenance: (bool, bool),
@@ -77,7 +78,7 @@ fn shown<T: Default>([a, b]: [T; 2]) -> [T; DeckId::COUNT] {
 fn states() -> Vec<State> {
     let state = |name, scene, page| State {
         name,
-        scene,
+        scene: Box::new(scene),
         page,
         notices: [None; 2],
         // Deck A, whose grid is not locked, shows the GRID page and deck B the MOVE page,
@@ -456,6 +457,19 @@ fn states() -> Vec<State> {
                 Some(SettingsPage::Mixer),
             )
         },
+        state(
+            "preferences-broadcasting",
+            sample::playing(),
+            Some(SettingsPage::Broadcasting),
+        ),
+        State {
+            page_scroll: f32::MAX,
+            ..state(
+                "preferences-broadcasting-end",
+                sample::playing(),
+                Some(SettingsPage::Broadcasting),
+            )
+        },
     ]
 }
 
@@ -486,6 +500,7 @@ impl Stage {
         shell.state.browser.naming = state.naming;
         shell.state.browser.tree_scroll = state.tree_scroll;
         shell.state.settings.page_scroll = state.page_scroll;
+        shell.state.settings.broadcast_scroll = state.page_scroll;
         (shell.state.maintenance, shell.state.remove_asked) = state.maintenance;
         shell.state.details_wanted = state.details;
         shell.state.rules_wanted = state.rules;
@@ -1437,6 +1452,22 @@ fn data_of(scene: &Scene) -> BTreeSet<String> {
     // The folder and the prefix of the recordings, as the Recording page shows them.
     data.insert(scene.settings.recording_folder.clone());
     data.insert(scene.settings.recording_prefix.clone());
+    // What the user typed on the Broadcasting page, and the dots of its password.
+    let broadcast = &scene.settings.broadcast;
+    data.extend(
+        [
+            &broadcast.host,
+            &broadcast.mount,
+            &broadcast.user,
+            &broadcast.name,
+            &broadcast.description,
+            &broadcast.genre,
+            &broadcast.url,
+        ]
+        .into_iter()
+        .cloned(),
+    );
+    data.insert("\u{2022}".repeat(8));
     // The MIDI outputs the Sync page offers for the clock.
     data.extend(scene.settings.clock_outputs.iter().cloned());
     // The names of the samples in the cells of the remix decks.
@@ -1842,7 +1873,7 @@ fn the_window_draws_with_decks_c_and_d_in_use_and_drops_only_onto_a_shown_deck()
     scene.engine.clock.master = Some(DeckId::C);
     let mut state = state_named("main");
     let shown_only = Stage::new(&state).controls().len();
-    state.scene = scene;
+    *state.scene = scene;
     let mut stage = Stage::new(&state);
     assert_eq!(
         stage.controls().len(),

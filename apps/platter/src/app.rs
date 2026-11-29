@@ -32,9 +32,9 @@ use platter_ui_egui::i18n::Language;
 use platter_ui_egui::keymap::{DEFAULT_KEYMAP, Keymap};
 use platter_ui_egui::layout::{Layouts, Row as LayoutRow, Zone};
 use platter_ui_egui::model::{
-    AnalysisStatus, AudioProblem, AudioState, AudioView, ControllerManager, ControllerRow,
-    DeckNotice, DeviceView, InputState, MidiView, OutputKind, SettingsView, Shown, StreamView,
-    View,
+    AnalysisStatus, AudioProblem, AudioState, AudioView, BroadcastView, ControllerManager,
+    ControllerRow, DeckNotice, DeviceView, InputState, MidiView, OutputKind, SettingsView, Shown,
+    StreamView, View,
 };
 use platter_ui_egui::played::{MAX_PLAYTIME, MIN_PLAYTIME, PlayClock};
 use platter_ui_egui::shell::{DESIGN_WIDTH, Shell};
@@ -198,6 +198,9 @@ pub struct PlatterApp {
     folder: Option<PathBuf>,
     /// Where the mix recorder writes when the user has chosen no folder.
     default_recordings: Option<PathBuf>,
+    /// The password of the broadcast, for this session only: it is never written
+    /// (`docs/decisions/0048-broadcast-password.md`).
+    broadcast_password: platter_engine::Password,
     logger: Option<Logger>,
     settings: Settings,
     keymap: Keymap,
@@ -348,6 +351,11 @@ impl PlatterApp {
         engine.set_recording_split(u64::from(settings.recording_split) * MIB);
         // A fresh queue has room for it, and the settings keep the decay in range.
         let _ = engine.set_loop_decay(f64::from(settings.loop_decay) / 100.0);
+        // The settings keep the bitrate among those offered, so this is not refused.
+        let _ = engine.set_broadcast(broadcast_settings(
+            &settings.broadcast,
+            &platter_engine::Password::default(),
+        ));
         // Without its workers, key lock runs on the audio thread as it always could.
         let _ = engine.set_key_lock_threads(settings.key_lock_threads);
         let settings_min_playtime = settings.min_playtime;
@@ -355,6 +363,7 @@ impl PlatterApp {
         let mut app = Self {
             folder,
             default_recordings,
+            broadcast_password: platter_engine::Password::default(),
             logger,
             settings,
             keymap: Keymap::defaults(),
@@ -506,6 +515,69 @@ impl PlatterApp {
                     workers - raised
                 ),
             );
+        }
+    }
+
+    /// Hands the settings of the Broadcasting page to the engine and keeps them, except the
+    /// password, in the settings file.
+    fn apply_broadcast(&mut self) {
+        let settings = broadcast_settings(&self.settings.broadcast, &self.broadcast_password);
+        if let Err(error) = self.engine.set_broadcast(settings) {
+            self.log(Level::Warning, &format!("broadcast: {error}"));
+        }
+    }
+
+    fn change_broadcast(&mut self, change: impl FnOnce(&mut config::BroadcastPrefs)) {
+        change(&mut self.settings.broadcast);
+        self.apply_broadcast();
+        self.save_settings();
+    }
+
+    /// A command of the Broadcasting page: `docs/behavior/broadcasting.md`.
+    fn broadcast_command(&mut self, command: AppCommand) {
+        match command {
+            AppCommand::BroadcastHostSet { host } => {
+                self.change_broadcast(|prefs| prefs.host = config::broadcast_text(&host));
+            }
+            AppCommand::BroadcastPortSet { port } => {
+                if port > 0 {
+                    self.change_broadcast(|prefs| prefs.port = port);
+                }
+            }
+            AppCommand::BroadcastMountSet { mount } => {
+                self.change_broadcast(|prefs| prefs.mount = config::broadcast_text(&mount));
+            }
+            AppCommand::BroadcastUserSet { user } => {
+                self.change_broadcast(|prefs| prefs.user = config::broadcast_text(&user));
+            }
+            AppCommand::BroadcastPasswordSet { password } => {
+                // Held, never written: the settings file does not change.
+                self.broadcast_password = password;
+                self.apply_broadcast();
+            }
+            AppCommand::BroadcastBitrateSet { kbps } => {
+                if platter_engine::BITRATES.contains(&kbps) {
+                    self.change_broadcast(|prefs| prefs.kbps = kbps);
+                }
+            }
+            AppCommand::BroadcastNameSet { name } => {
+                self.change_broadcast(|prefs| prefs.name = config::broadcast_text(&name));
+            }
+            AppCommand::BroadcastDescriptionSet { description } => {
+                self.change_broadcast(|prefs| {
+                    prefs.description = config::broadcast_text(&description);
+                });
+            }
+            AppCommand::BroadcastGenreSet { genre } => {
+                self.change_broadcast(|prefs| prefs.genre = config::broadcast_text(&genre));
+            }
+            AppCommand::BroadcastUrlSet { url } => {
+                self.change_broadcast(|prefs| prefs.url = config::broadcast_text(&url));
+            }
+            AppCommand::BroadcastPublicToggle => {
+                self.change_broadcast(|prefs| prefs.public = !prefs.public);
+            }
+            _ => {}
         }
     }
 
@@ -1748,6 +1820,17 @@ impl PlatterApp {
                 self.apply_loop_decay();
                 self.save_settings();
             }
+            command @ (AppCommand::BroadcastHostSet { .. }
+            | AppCommand::BroadcastPortSet { .. }
+            | AppCommand::BroadcastMountSet { .. }
+            | AppCommand::BroadcastUserSet { .. }
+            | AppCommand::BroadcastPasswordSet { .. }
+            | AppCommand::BroadcastBitrateSet { .. }
+            | AppCommand::BroadcastNameSet { .. }
+            | AppCommand::BroadcastDescriptionSet { .. }
+            | AppCommand::BroadcastGenreSet { .. }
+            | AppCommand::BroadcastUrlSet { .. }
+            | AppCommand::BroadcastPublicToggle) => self.broadcast_command(command),
             AppCommand::MusicFolderAdd { path } => {
                 if !path.as_os_str().is_empty()
                     && !self.settings.music_folders.contains(&path)
@@ -1872,6 +1955,8 @@ impl PlatterApp {
         self.dispatch(Command::MixerCrossfaderCurveSet { curve }.into());
         self.apply_mixer_settings();
         self.apply_recorder();
+        self.broadcast_password = platter_engine::Password::default();
+        self.apply_broadcast();
         self.close_clock();
         self.open_clock_input();
         self.reopen_audio();
@@ -2234,6 +2319,19 @@ impl PlatterApp {
             check_at_start: self.settings.check_at_start,
             controllers: self.manager_view(),
             tag_writing: self.settings.tag_writing,
+            broadcast: BroadcastView {
+                host: self.settings.broadcast.host.clone(),
+                port: self.settings.broadcast.port,
+                mount: self.settings.broadcast.mount.clone(),
+                user: self.settings.broadcast.user.clone(),
+                password_set: self.broadcast_password != platter_engine::Password::default(),
+                kbps: self.settings.broadcast.kbps,
+                name: self.settings.broadcast.name.clone(),
+                description: self.settings.broadcast.description.clone(),
+                genre: self.settings.broadcast.genre.clone(),
+                url: self.settings.broadcast.url.clone(),
+                public: self.settings.broadcast.public,
+            },
         }
     }
 }
@@ -2350,5 +2448,29 @@ impl eframe::App for PlatterApp {
         } else {
             ctx.request_repaint_after(IDLE_REPAINT);
         }
+    }
+}
+
+/// What the engine takes for the broadcast: the settings of the page and the password.
+fn broadcast_settings(
+    prefs: &config::BroadcastPrefs,
+    password: &platter_engine::Password,
+) -> platter_engine::BroadcastSettings {
+    platter_engine::BroadcastSettings {
+        server: platter_engine::Server {
+            host: prefs.host.clone(),
+            port: prefs.port,
+            mount: prefs.mount.clone(),
+            user: prefs.user.clone(),
+            password: password.clone(),
+            info: platter_engine::StreamInfo {
+                name: prefs.name.clone(),
+                description: prefs.description.clone(),
+                genre: prefs.genre.clone(),
+                url: prefs.url.clone(),
+                public: prefs.public,
+            },
+        },
+        kbps: prefs.kbps,
     }
 }

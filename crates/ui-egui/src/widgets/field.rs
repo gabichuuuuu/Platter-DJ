@@ -195,6 +195,36 @@ pub fn text(
     name: &str,
     command: &'static str,
 ) {
+    form_field(cx, rect, id, (text, None), name, command);
+}
+
+/// The dots a masked field shows while a value is set and nothing is typed: as many whatever
+/// the length of the value, which they do not tell.
+const SET_DOTS: usize = 8;
+
+/// [`text`] for a password: it shows a dot for each character, or a row of dots while `set`
+/// and nothing is typed. The text reaches neither the screen nor assistive technology.
+pub fn secret(
+    cx: &mut Cx<'_>,
+    rect: Rect,
+    id: Id,
+    (text, set): (&mut String, bool),
+    name: &str,
+    command: &'static str,
+) {
+    form_field(cx, rect, id, (text, Some(set)), name, command);
+}
+
+/// A field of a form; `masked` is `None` for a plain one and, for a password, whether a value
+/// is set.
+fn form_field(
+    cx: &mut Cx<'_>,
+    rect: Rect,
+    id: Id,
+    (text, masked): (&mut String, Option<bool>),
+    name: &str,
+    command: &'static str,
+) {
     let theme = cx.theme;
     let tokens = &theme.tokens;
     let color = &tokens.color;
@@ -244,7 +274,17 @@ pub fn text(
         StrokeKind::Inside,
     );
     let area = rect.shrink2(egui::vec2(tokens.space.s3, 0.0));
-    text_and_caret(cx, area, text, "", focused);
+    match masked {
+        None => text_and_caret(cx, area, text, "", focused),
+        Some(set) => {
+            let count = if set && text.is_empty() {
+                SET_DOTS
+            } else {
+                text.chars().count()
+            };
+            text_and_caret(cx, area, &"\u{2022}".repeat(count), "", focused);
+        }
+    }
 }
 
 /// How the user left a name field.

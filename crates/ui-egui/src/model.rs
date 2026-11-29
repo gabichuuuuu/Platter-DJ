@@ -195,6 +195,28 @@ pub struct SettingsView {
     pub tag_writing: TagWriting,
     /// The controllers of the settings, for the Controllers page.
     pub controllers: ControllerManager,
+    /// The settings of the Broadcasting page.
+    pub broadcast: BroadcastView,
+}
+
+/// What the Broadcasting page shows: `docs/behavior/broadcasting.md`. It holds nothing of the
+/// password but whether one is set.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BroadcastView {
+    pub host: String,
+    pub port: u16,
+    pub mount: String,
+    pub user: String,
+    pub password_set: bool,
+    /// Kilobits per second.
+    pub kbps: u32,
+    pub name: String,
+    pub description: String,
+    pub genre: String,
+    /// The address of a web page of the stream.
+    pub url: String,
+    /// A public directory may list the stream.
+    pub public: bool,
 }
 
 /// What the Controllers page of the preferences shows: `docs/behavior/controllers.md`.

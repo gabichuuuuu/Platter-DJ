@@ -31,6 +31,7 @@ use crate::widgets::field;
 use crate::widgets::key::{self, KeySpec, Press};
 use crate::widgets::value::{self, Steps, ValueSpec};
 
+mod broadcast;
 mod input;
 mod sync;
 
@@ -102,6 +103,8 @@ pub struct SettingsMemory {
     pub decks_scroll: f32,
     /// How far the Layouts page is scrolled.
     pub layouts_scroll: f32,
+    /// How far the Broadcasting page is scrolled.
+    pub broadcast_scroll: f32,
 }
 
 pub fn settings(
@@ -165,6 +168,7 @@ pub fn settings(
             SettingsPage::Decks => "settings.decks",
             SettingsPage::Mixer => "settings.mixer",
             SettingsPage::Recording => "settings.recording",
+            SettingsPage::Broadcasting => "settings.broadcasting",
             SettingsPage::Layouts => "settings.layouts",
             SettingsPage::Library => "settings.library",
             SettingsPage::Controllers => "settings.controllers",
@@ -227,6 +231,12 @@ pub fn settings(
             |cx, page| mixer_page(cx, page, view),
         ),
         SettingsPage::Recording => recording_page(cx, page_rect, view),
+        SettingsPage::Broadcasting => scrolled(
+            cx,
+            page_rect,
+            (broadcast::PAGE_HEIGHT, &mut memory.broadcast_scroll),
+            |cx, page| broadcast::broadcast_page(cx, page, view),
+        ),
         SettingsPage::Layouts => scrolled(
             cx,
             page_rect,

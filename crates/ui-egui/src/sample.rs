@@ -20,10 +20,10 @@ use crate::i18n::Language;
 use crate::keymap::Keymap;
 use crate::keys::KeyNotation;
 use crate::model::{
-    AnalysisStatus, AudioProblem, AudioState, AudioView, BindingRow, BrowserView, Clock,
-    CollectionView, ControlType, ControllerManager, ControllerRow, DeviceView, FileRow, InputState,
-    MaintenanceOutcome, MidiView, OutputKind, PlaylistRow, RowKind, SessionRow, SettingsView,
-    StreamView, TrackRow, TreeRow, View,
+    AnalysisStatus, AudioProblem, AudioState, AudioView, BindingRow, BroadcastView, BrowserView,
+    Clock, CollectionView, ControlType, ControllerManager, ControllerRow, DeviceView, FileRow,
+    InputState, MaintenanceOutcome, MidiView, OutputKind, PlaylistRow, RowKind, SessionRow,
+    SettingsView, StreamView, TrackRow, TreeRow, View,
 };
 
 /// Everything a [`View`] borrows, owned in one place.
@@ -460,6 +460,19 @@ fn audio(state: AudioState) -> AudioView {
 
 fn settings() -> SettingsView {
     SettingsView {
+        broadcast: BroadcastView {
+            host: "192.0.2.10".to_owned(),
+            port: 8000,
+            mount: "/platter.opus".to_owned(),
+            user: "source".to_owned(),
+            password_set: true,
+            kbps: 128,
+            name: "Friday night".to_owned(),
+            description: String::new(),
+            genre: "House".to_owned(),
+            url: String::new(),
+            public: false,
+        },
         device: Some("USB audio interface".to_owned()),
         input_device: Some("USB audio interface".to_owned()),
         clock_outputs: vec!["USB MIDI interface".to_owned()],
