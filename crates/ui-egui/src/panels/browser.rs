@@ -2123,6 +2123,25 @@ fn chevron(
 
 /// A node of the library: a chevron for a folder or *History*, its icon, its name and the
 /// number of its tracks.
+/// A playlist or a folder can be dragged onto a folder, or onto *Playlists*; a remix set onto a
+/// deck, which loads it.
+fn draggable(menu: Option<MenuTarget>) -> bool {
+    matches!(
+        menu,
+        Some(MenuTarget::Playlist(_) | MenuTarget::Folder(_) | MenuTarget::RemixSet(_))
+    )
+}
+
+fn start_drag(response: &egui::Response, menu: Option<MenuTarget>) {
+    match menu {
+        Some(MenuTarget::Playlist(item) | MenuTarget::Folder(item)) => {
+            response.dnd_set_drag_payload(item);
+        }
+        Some(MenuTarget::RemixSet(set)) => response.dnd_set_drag_payload(set),
+        _ => {}
+    }
+}
+
 fn node_row(
     cx: &mut Cx<'_>,
     painter: &egui::Painter,
@@ -2141,12 +2160,7 @@ fn node_row(
         cx.record(action.id(), rect, ControlKind::Button, true);
     }
     // A row with a menu takes the keyboard too, so Shift+F10 reaches its menu.
-    // A playlist or a folder can also be dragged onto a folder, or onto *Playlists*.
-    let item = match node.menu {
-        Some(MenuTarget::Playlist(item) | MenuTarget::Folder(item)) => Some(item),
-        _ => None,
-    };
-    let sense = if item.is_some() {
+    let sense = if draggable(node.menu) {
         cx.sense(whole, Sense::click_and_drag())
     } else if node.action.is_some() || node.menu.is_some() {
         cx.sense(whole, Sense::click())
@@ -2188,10 +2202,8 @@ fn node_row(
         _ => None,
     };
     if cx.interactive {
-        if let Some(item) = item
-            && response.drag_started()
-        {
-            response.dnd_set_drag_payload(item);
+        if response.drag_started() {
+            start_drag(&response, node.menu);
         }
         if let Some(folder) = folder {
             dropping |= response

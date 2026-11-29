@@ -217,8 +217,9 @@ hides them (`browser.remix_sets.toggle`), and they start hidden, since a library
 The menu of a set, with the right button or Shift+F10, loads it into each deck of the layout,
 *Load into deck A* and on (`remix.set.load`), or deletes it after a question that names it
 (`remix.set.delete`). Deleting a set leaves the files of its samples where they are, and a deck
-whose header named it goes back to *Remix deck*. The manual drags a set onto a deck; Platter loads
-it from its menu, and a set cannot be dragged yet.
+whose header named it goes back to *Remix deck*. As in the manual, a set dragged from the tree and
+released on a deck of any type loads into it (`remix.set.load`), and the deck under the pointer is
+outlined while the set is held; a set released anywhere else does nothing.
 
 The menu of a set also exports it into the folder the explorer shows, *Export to Sets*
 (`remix.set.export`), and the menu of the heading imports the set of that folder, *Import a remix
@@ -242,8 +243,7 @@ whose file could not be read when the set was loaded is empty on the deck, and t
 saves the set without it. With auto-save off the manual drops the changes; in
 Platter they stay on the deck, as the DJ left them, until a save by hand.
 
-- **Not yet:** the samples of a set as samples of the collection, and dragging a set onto a
-  deck.
+- **Not yet:** the samples of a set as samples of the collection.
 
 ## Differences
 

@@ -1319,3 +1319,50 @@ fn the_heading_of_the_remix_sets_turns_them_with_a_press_or_the_arrows() {
         [AppCommand::BrowserRemixSetsToggle]
     );
 }
+
+/// `docs/behavior/remix-deck.md`, *Remix sets*: a set dragged from the tree onto a deck loads
+/// into it, whatever the deck is.
+#[test]
+fn a_remix_set_dragged_onto_a_deck_loads_into_it() {
+    let mut stage = Stage::new(sample::remix_deck());
+    stage.shell.state.browser.tree_scroll = 8.0 * 27.0;
+    stage.frame(Vec::new());
+    let heading = stage
+        .shell
+        .controls()
+        .iter()
+        .find(|control| {
+            control.command == "browser.remix_sets.toggle" && control.kind == ControlKind::Keys
+        })
+        .unwrap()
+        .rect
+        .center();
+    let from = heading + egui::vec2(0.0, 27.0);
+    // The play key of a track deck of the layout, and a cell of the remix deck.
+    let targets = [
+        stage.controls("deck.play_pause")[0],
+        stage.controls("remix.cell.trigger")[0],
+    ];
+    for to in targets {
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        stage.frame(vec![Event::PointerMoved(from), button(from, true)]);
+        let mut actions = Vec::new();
+        for step in 1..=8 {
+            let at = from + (to - from) * (step as f32 / 8.0);
+            actions.extend(stage.frame(vec![Event::PointerMoved(at)]));
+        }
+        actions.extend(stage.frame(vec![button(to, false)]));
+        actions.extend(stage.frame(Vec::new()));
+        assert!(
+            app(&actions)
+                .iter()
+                .any(|command| matches!(command, AppCommand::RemixSetLoad { set, .. } if *set == RemixSetId::new(1))),
+            "{actions:?}"
+        );
+    }
+}
