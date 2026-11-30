@@ -1,5 +1,5 @@
 //! MIDI ports and HID devices of Platter: the inputs of the system and the messages they send,
-//! the outputs the MIDI clock goes to, and the input reports of HID devices.
+//! the outputs the MIDI clock goes to, and the input and output reports of HID devices.
 //!
 //! Behaviour notes: `docs/behavior/controllers.md`, section *Ports*,
 //! `docs/behavior/midi-clock.md` and `docs/behavior/hid-controllers.md`. The MIDI library,
@@ -13,7 +13,10 @@ mod output;
 mod port;
 mod queue;
 
-pub use hid::{HidDevice, HidError, HidInput, MAX_REPORT_BYTES, Reports, hid_devices, open_hid};
+pub use hid::{
+    HidDevice, HidError, HidInput, HidOpen, HidOutput, MAX_REPORT_BYTES, Reports, hid_devices,
+    open_hid,
+};
 pub use output::{Output, outputs};
 pub use port::{ClockMessages, Input, PortError, inputs, open, open_clock};
 pub use queue::{MAX_MESSAGE_BYTES, Messages, RawMessage};

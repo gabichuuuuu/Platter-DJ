@@ -10,8 +10,14 @@ use std::io::Read;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use platter_control::{Arg, Emit, MAX_FILE_BYTES, Mapper, Mapping, MappingError};
-use platter_device_io::{HidDevice, HidError, HidInput, Input, Messages, PortError, Reports};
+use platter_control::{
+    Arg, Emit, LightSource, LightState, MAX_FILE_BYTES, Mapper, Mapping, MappingError,
+};
+use platter_core::{DeckId, HotcueSlot};
+use platter_device_io::{
+    HidDevice, HidError, HidInput, HidOutput, Input, Messages, PortError, Reports,
+};
+use platter_engine::Snapshot;
 use platter_engine::command::{Args, CommandError, ParamKind, Value};
 use platter_ui_egui::command::Action;
 
@@ -227,10 +233,48 @@ impl LossReport {
     }
 }
 
+/// Whether the state a light follows holds in `snapshot`: `docs/behavior/hid-controllers.md`,
+/// *Lights*.
+pub fn lit(snapshot: &Snapshot, source: &LightSource) -> bool {
+    let deck = source
+        .deck
+        .and_then(|index| DeckId::ALL.get(index).copied())
+        .map(|deck| (deck, &snapshot.decks[deck.index()]));
+    match (source.state, deck) {
+        (LightState::Quantize, _) => snapshot.clock.quantize,
+        (LightState::Snap, _) => snapshot.clock.snap,
+        (_, None) => false,
+        (LightState::Loaded, Some((_, held))) => held.track.is_some(),
+        (LightState::Playing, Some((_, held))) => held.playing,
+        (LightState::Sync, Some((_, held))) => held.sync,
+        (LightState::KeyLock, Some((_, held))) => held.key_lock,
+        (LightState::Loop, Some((_, held))) => held.looping.region.is_some(),
+        (LightState::Flux, Some((_, held))) => held.flux,
+        (LightState::Reverse, Some((_, held))) => held.reverse,
+        (LightState::Beat, Some((_, held))) => held.beat_tick,
+        (LightState::PreListen, Some((_, held))) => held.controls.pre_listen,
+        (LightState::Master, Some((deck, _))) => snapshot.clock.master == Some(deck),
+        (LightState::Hotcue(number), Some((_, held))) => HotcueSlot::ALL
+            .get(usize::from(number).wrapping_sub(1))
+            .is_some_and(|slot| held.cues.get(*slot).is_some()),
+    }
+}
+
+/// The lights of a HID controller: its output, what was last sent, and why it has none when
+/// its device could not be opened for writing.
+#[derive(Debug, Default)]
+struct Lights {
+    mapping: Mapping,
+    output: Option<HidOutput>,
+    sent: Vec<Vec<u8>>,
+    refused: Option<HidError>,
+}
+
 /// An open controller: its input, its mapping and what its log has said.
 #[derive(Debug)]
 pub struct Controller {
     source: Source,
+    lights: Lights,
     /// The last report of each ID a HID device sent while Learn was on.
     learning: BTreeMap<u8, Vec<u8>>,
     translator: Translator,
@@ -248,11 +292,21 @@ impl Controller {
         mapping: Mapping,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Self, OpenError> {
+        let mut lights = Lights::default();
         let source = match &entry.hid {
             Some(device) => {
-                let (input, reports) =
-                    platter_device_io::open_hid(device, QUEUE, wake).map_err(OpenError::Hid)?;
-                Source::Hid(input, reports)
+                let output = !mapping.lights().is_empty();
+                let opened = platter_device_io::open_hid(device, QUEUE, output, wake)
+                    .map_err(OpenError::Hid)?;
+                match opened.output {
+                    Some(Ok(output)) => {
+                        lights.mapping = mapping.clone();
+                        lights.output = Some(output);
+                    }
+                    Some(Err(error)) => lights.refused = Some(error),
+                    None => {}
+                }
+                Source::Hid(opened.input, opened.reports)
             }
             None => {
                 let (input, messages) =
@@ -262,6 +316,7 @@ impl Controller {
         };
         Ok(Self {
             source,
+            lights,
             learning: BTreeMap::new(),
             translator: Translator::new(mapping),
             refused: BTreeSet::new(),
@@ -325,6 +380,36 @@ impl Controller {
         }
     }
 
+    /// Why the lights of the device are off: it could not be opened for writing. Once.
+    pub fn lights_refused(&mut self) -> Option<HidError> {
+        self.lights.refused.take()
+    }
+
+    /// Whether the controller has lights to send.
+    pub fn has_lights(&self) -> bool {
+        self.lights.output.is_some()
+    }
+
+    /// Sends the output reports whose lights changed since the last ones sent, all of them the
+    /// first time. Returns whether the output has failed, once.
+    pub fn show(&mut self, lit: impl Fn(&LightSource) -> bool) -> bool {
+        let Some(output) = &self.lights.output else {
+            return false;
+        };
+        if output.gone() {
+            self.lights.output = None;
+            return true;
+        }
+        let reports = self.lights.mapping.hid_output(lit);
+        for (index, report) in reports.iter().enumerate() {
+            if self.lights.sent.get(index) != Some(report) {
+                output.send(report);
+            }
+        }
+        self.lights.sent = reports;
+        false
+    }
+
     /// Forgets what the controls stood at, so the next Learn starts from them again.
     pub fn end_learning(&mut self) {
         self.learning.clear();
@@ -356,7 +441,69 @@ mod tests {
     use platter_engine::command::CommandError;
     use platter_ui_egui::command::{Action, AppCommand};
 
-    use super::{LossReport, Problem, REPORT_EVERY, Translator, check, read};
+    use platter_control::{LightSource, LightState};
+    use platter_core::{Cue, Cues, HotcueSlot, LoopRegion};
+    use platter_engine::Snapshot;
+
+    use super::{LossReport, Problem, REPORT_EVERY, Translator, check, lit, read};
+
+    /// `docs/behavior/hid-controllers.md`, *Lights*: each state a light follows, read from
+    /// the snapshot of the engine.
+    #[test]
+    fn a_light_follows_its_state_in_the_snapshot() {
+        let deck = |state, deck| LightSource {
+            state,
+            deck: Some(deck),
+        };
+        let mut snapshot = Snapshot::default();
+        let all = [
+            LightState::Loaded,
+            LightState::Playing,
+            LightState::Sync,
+            LightState::KeyLock,
+            LightState::Loop,
+            LightState::Flux,
+            LightState::Reverse,
+            LightState::Beat,
+            LightState::PreListen,
+            LightState::Master,
+            LightState::Hotcue(2),
+        ];
+        assert!(all.iter().all(|state| !lit(&snapshot, &deck(*state, 1))));
+        let held = &mut snapshot.decks[1];
+        held.playing = true;
+        held.sync = true;
+        held.key_lock = true;
+        held.looping.region = Some(LoopRegion {
+            start: 1.0,
+            end: 2.0,
+        });
+        held.flux = true;
+        held.reverse = true;
+        held.beat_tick = true;
+        held.controls.pre_listen = true;
+        let mut slots: [Option<Cue>; HotcueSlot::COUNT] = Default::default();
+        slots[1] = Some(Cue::at(4.0));
+        held.cues = Cues::from_slots(slots);
+        snapshot.clock.master = Some(DeckId::B);
+        let on: Vec<_> = all
+            .iter()
+            .filter(|state| lit(&snapshot, &deck(**state, 1)))
+            .collect();
+        // Nothing is loaded: the rest of the states are set by hand.
+        assert_eq!(on.len(), all.len() - 1);
+        assert!(!lit(&snapshot, &deck(LightState::Hotcue(1), 1)));
+        assert!(!lit(&snapshot, &deck(LightState::Hotcue(0), 1)));
+        assert!(!lit(&snapshot, &deck(LightState::Playing, 0)));
+        assert!(!lit(&snapshot, &deck(LightState::Playing, 9)));
+        let clock = |state| LightSource { state, deck: None };
+        assert!(!lit(&snapshot, &clock(LightState::Quantize)));
+        snapshot.clock.quantize = true;
+        snapshot.clock.snap = true;
+        assert!(lit(&snapshot, &clock(LightState::Quantize)));
+        assert!(lit(&snapshot, &clock(LightState::Snap)));
+        assert!(!lit(&snapshot, &clock(LightState::Playing)));
+    }
 
     fn mapping(source: &str) -> Mapping {
         Mapping::parse(source).unwrap()

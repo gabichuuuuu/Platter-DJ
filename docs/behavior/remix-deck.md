@@ -281,8 +281,8 @@ Platter they stay on the deck, as the DJ left them, until a save by hand.
   not say how it starts. Platter keeps a slot out of the effects until its FX key is on, so an
   effect switched on for a track does not reach a sample by surprise; before this key existed every
   slot went through the effects.
-- **Not yet:** colours, moving the
-  beatgrid of a cell, and exporting a set. A capture is
+- **Not yet:** colours, and moving the
+  beatgrid of a cell. A capture is
   chosen in the menu of the cell, where the manual drags the title of the deck onto the cell. The grid is empty when Platter starts and the type of a remix deck is
   not kept in the settings: it starts as a track deck. A restart of the engine, on a change of
   audio device, empties the grid too; the deck stays a remix deck.
