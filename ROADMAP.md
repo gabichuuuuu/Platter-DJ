@@ -17,9 +17,9 @@ has the count of `main`. Do not edit the table by hand.
 | M2 | 30 | 30 | 0 | 0 |
 | M3 | 76 | 73 | 3 | 0 |
 | M4 | 31 | 31 | 0 | 0 |
-| M5 | 11 | 5 | 3 | 3 |
+| M5 | 11 | 8 | 3 | 0 |
 | Later | 5 | 0 | 0 | 5 |
-| Total | 162 | 148 | 6 | 8 |
+| Total | 162 | 151 | 6 | 5 |
 
 First complete version (M0 to M3): 112 of 115 features done.
 
