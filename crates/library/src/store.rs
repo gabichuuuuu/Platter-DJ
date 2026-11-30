@@ -12,14 +12,14 @@ use crate::text::{contains, fold, positive, tag};
 use crate::{
     CheckReport, Column, Entry, EntryId, Hit, Library, LibraryError, MAX_COLOUR, MAX_KEY,
     MAX_NAME_CHARS, MAX_PAGE, MAX_RATING, MAX_RULES, Node, NodeId, NodeKind, Page, Played, Query,
-    REMIX_CELLS, REMIX_SLOTS, RemixSet, RemixSetCell, RemixSetId, RemixSetSummary, Rule, Session,
-    SessionId, Source, StemPaths, Timestamp, Track, TrackId, TrackTags,
+    REMIX_CELLS, REMIX_SLOTS, RemixSet, RemixSetCell, RemixSetId, RemixSetSummary, Rule,
+    SAMPLE_SECONDS, Session, SessionId, Source, StemPaths, Timestamp, Track, TrackId, TrackTags,
 };
 
 /// Marks the file as a library of Platter: "PLTR".
 const APPLICATION_ID: i64 = 0x504C_5452;
 /// The version of the tables this code writes. A file at a higher one is refused.
-const SCHEMA_VERSION: i64 = 9;
+const SCHEMA_VERSION: i64 = 10;
 /// How long a call waits for a file another program is writing.
 const BUSY_WAIT: Duration = Duration::from_secs(2);
 
@@ -68,8 +68,9 @@ CREATE INDEX played_session ON played(session);
 
 /// What each version adds to the one before, from version 2 on: the preparation list, the
 /// favourites, the colour, rating and comment of a track, what a deck learned of it, the rules
-/// of the smart playlists, the stems of a track, the remix sets, then the pitch of their cells.
-const UPGRADES: [&str; 8] = [
+/// of the smart playlists, the stems of a track, the remix sets, then the pitch of their cells
+/// and the grid of their samples.
+const UPGRADES: [&str; 9] = [
     "
 CREATE TABLE preparation (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -133,6 +134,9 @@ CREATE TABLE remix_cell (
 ",
     "
 ALTER TABLE remix_cell ADD COLUMN pitch REAL NOT NULL DEFAULT 0;
+",
+    "
+ALTER TABLE remix_cell ADD COLUMN grid_ms REAL NOT NULL DEFAULT 0;
 ",
 ];
 
@@ -368,7 +372,7 @@ fn sort_expression(column: Column, source: Source) -> &'static str {
         Column::Colour => "NULLIF(t.colour, 0)",
         Column::PlayCount => "t.play_count",
         Column::Order => match source {
-            Source::Collection => "t.path",
+            Source::Collection | Source::Samples => "t.path",
             Source::Playlist(_) => "e.position",
             Source::History(_) => "h.started",
         },
@@ -717,6 +721,7 @@ impl Library for SqliteLibrary {
                 .ok_or(LibraryError::InvalidCell)?;
             let numbers = each.gain_db.is_finite()
                 && each.pitch.is_finite()
+                && each.grid_ms.is_finite()
                 && each.bpm.is_none_or(f64::is_finite);
             if *place || !numbers {
                 return Err(LibraryError::InvalidCell);
@@ -753,7 +758,7 @@ impl Library for SqliteLibrary {
         for (each, path) in cells.iter().zip(texts) {
             transaction.execute(
                 "INSERT INTO remix_cell (remix_set, slot, cell, path, one_shot, bpm, gain, gate, \
-                 reverse, pitch) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 reverse, pitch, grid_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
                     id,
                     each.slot as i64,
@@ -764,7 +769,8 @@ impl Library for SqliteLibrary {
                     each.gain_db,
                     each.gate,
                     each.reverse,
-                    each.pitch
+                    each.pitch,
+                    each.grid_ms
                 ],
             )?;
         }
@@ -802,7 +808,7 @@ impl Library for SqliteLibrary {
             .optional()?
             .ok_or(LibraryError::NoSuchSet)?;
         let mut select = self.connection.prepare(
-            "SELECT slot, cell, path, one_shot, bpm, gain, gate, reverse, pitch FROM remix_cell \
+            "SELECT slot, cell, path, one_shot, bpm, gain, gate, reverse, pitch, grid_ms FROM remix_cell \
              WHERE remix_set = ?1 ORDER BY slot, cell",
         )?;
         let rows = select.query_map([id.0], |row| {
@@ -819,6 +825,7 @@ impl Library for SqliteLibrary {
                     gate: row.get(6)?,
                     reverse: row.get(7)?,
                     pitch: row.get(8)?,
+                    grid_ms: row.get(9)?,
                 },
             ))
         })?;
@@ -839,6 +846,9 @@ impl Library for SqliteLibrary {
             }
             if !each.pitch.is_finite() {
                 each.pitch = 0.0;
+            }
+            if !each.grid_ms.is_finite() {
+                each.grid_ms = 0.0;
             }
             cells.push(each);
         }
@@ -1271,6 +1281,13 @@ impl Library for SqliteLibrary {
                 from.push_str(" JOIN played h ON h.track = t.id AND h.session = ?1");
                 values.push(session.0.into());
             }
+            Source::Samples => {
+                values.push(SAMPLE_SECONDS.into());
+                filter.push_str(&format!(
+                    " AND (t.seconds < ?{} OR t.path IN (SELECT path FROM remix_cell))",
+                    values.len()
+                ));
+            }
         }
         for word in query.text.split_whitespace() {
             values.push(contains(word).into());
@@ -1289,13 +1306,13 @@ impl Library for SqliteLibrary {
         let direction = if query.descending { "DESC" } else { "ASC" };
         let entry = match order {
             Source::Playlist(_) => "e.id",
-            Source::Collection | Source::History(_) => "NULL",
+            Source::Collection | Source::History(_) | Source::Samples => "NULL",
         };
         // In a history, ties keep the order the tracks were recorded in: two tracks can start
         // in the same second, and one track can be there twice.
         let tie = match order {
             Source::History(_) => format!("h.id {direction}, "),
-            Source::Collection | Source::Playlist(_) => String::new(),
+            Source::Collection | Source::Playlist(_) | Source::Samples => String::new(),
         };
         let limit = query.limit.min(MAX_PAGE) as i64;
         let offset = i64::try_from(query.offset).unwrap_or(i64::MAX);

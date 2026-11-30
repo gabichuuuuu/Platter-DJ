@@ -500,7 +500,8 @@ fn apply(
         },
         Change::RemoveStems(track) => library.set_stems(track, None).map(|()| None),
         Change::SaveRemixSet(name, cells) => {
-            library.save_remix_set(&name, now(), &cells).map(|_| None)
+            library.save_remix_set(&name, now(), &cells)?;
+            keep_samples(library, &cells).map(|()| None)
         }
         Change::LoadRemixSet(deck, set) => library
             .remix_set(set)
@@ -972,6 +973,7 @@ fn import_remix_set(
         return Ok(PlaylistFileOutcome::Failed);
     };
     library.save_remix_set(&name, now(), &set.cells)?;
+    keep_samples(library, &set.cells)?;
     Ok(PlaylistFileOutcome::SetImported {
         name,
         cells: set.cells.len(),
@@ -1655,7 +1657,7 @@ impl Collection {
     pub fn playlist(&self) -> Option<NodeId> {
         match self.lookup.source {
             Source::Playlist(playlist) => Some(playlist),
-            Source::Collection | Source::History(_) => None,
+            Source::Collection | Source::History(_) | Source::Samples => None,
         }
     }
 
@@ -2025,6 +2027,7 @@ impl Collection {
             tracks: self.total,
             matched: self.matched,
             current: source == Some(Source::Collection),
+            samples: source == Some(Source::Samples),
             playlist,
             history,
             session,
@@ -2060,6 +2063,16 @@ impl Collection {
 pub fn utc_label(at: Timestamp) -> String {
     let (year, month, day, hour, minute, _) = at.utc();
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}")
+}
+
+/// The files a saved set names are taken into the collection, as the public manual keeps the
+/// samples of a set: `docs/behavior/remix-deck.md`, *Samples*. A file already there, gone or
+/// without music is left as it is; a set saved again takes nothing twice.
+fn keep_samples(library: &mut dyn Library, cells: &[RemixSetCell]) -> Result<(), LibraryError> {
+    for cell in cells {
+        import_file(library, &cell.path, &mut HeaderReader, now())?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

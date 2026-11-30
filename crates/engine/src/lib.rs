@@ -32,9 +32,9 @@ pub use broadcast::{
 };
 pub use command::{
     BpmScale, CROSSFADER_STEP, ClockMode, Command, CommandError, CrossfaderDirection, CueStep,
-    Direction, LOOP_SOURCES, MAX_CEILING_DB, MAX_CELL_GAIN_DB, MAX_CELL_PITCH, MAX_DRIVE_DB,
-    MAX_FADE_BEATS, MAX_RELEASE_MS, MIN_CEILING_DB, MIN_FADE_BEATS, MIN_RELEASE_MS, MixerMode,
-    MoveMode, MoveSize, SizeStep, SyncMode,
+    Direction, LOOP_SOURCES, MAX_CEILING_DB, MAX_CELL_GAIN_DB, MAX_CELL_GRID_MS, MAX_CELL_PITCH,
+    MAX_DRIVE_DB, MAX_FADE_BEATS, MAX_RELEASE_MS, MIN_CEILING_DB, MIN_FADE_BEATS, MIN_RELEASE_MS,
+    MixerMode, MoveMode, MoveSize, SizeStep, SyncMode,
 };
 pub use control::{
     ClockSnapshot, DeckControls, DeckSnapshot, Engine, EngineError, Event, FADER_UNITY,
@@ -46,6 +46,9 @@ pub use peaks::WaveformPeaks;
 pub use platter_analysis::{Key, Mode, TempoRange, Transposed};
 pub use platter_broadcast::{BITRATES, DEFAULT_PORT, DEFAULT_USER, Password, Server, StreamInfo};
 pub use platter_dsp::crossfade::{CrossfaderCurve, CrossfaderSide};
+pub use platter_dsp::effects::pattern::{
+    KITS as PATTERN_KITS, MAX_PITCH as MAX_PATTERN_PITCH, PATTERNS, VOICES as PATTERN_VOICES,
+};
 pub use platter_dsp::effects::unit::{UnitMode, UnitValues};
 pub use platter_dsp::effects::{Controls, EffectKind};
 pub use platter_dsp::eq::{Band, EqModel};

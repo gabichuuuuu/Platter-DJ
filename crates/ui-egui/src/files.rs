@@ -1030,6 +1030,9 @@ impl FileBrowser {
                     self.show_library(Source::History(session));
                 }
             }
+            AppCommand::BrowserNodeSelect {
+                node: BrowserNode::Samples,
+            } => self.show_library(Source::Samples),
             AppCommand::BrowserHistorySelect { session } => {
                 self.show_library(Source::History(*session));
             }

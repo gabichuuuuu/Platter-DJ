@@ -192,6 +192,8 @@ pub struct RemixSetCell {
     pub reverse: bool,
     /// Semitones key lock shifts the cell by.
     pub pitch: f64,
+    /// Where the first beat of the sample is, in milliseconds after its start.
+    pub grid_ms: f64,
 }
 
 /// A remix set as the browser lists it.
@@ -305,7 +307,13 @@ pub enum Source {
     /// The tracks played in a session that are still in the collection, once per time they
     /// were played.
     History(SessionId),
+    /// The samples of the collection: the files a remix set keeps, and the tracks shorter than
+    /// [`SAMPLE_SECONDS`].
+    Samples,
 }
+
+/// A track shorter than this many seconds is a sample, as the public manual counts them.
+pub const SAMPLE_SECONDS: f64 = 10.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Query {

@@ -472,6 +472,12 @@ pub enum Command {
         at: CellId,
         semitones: f64,
     },
+    /// Where the first beat of the sample of a cell is, in milliseconds after its start.
+    RemixCellGridSet {
+        deck: DeckId,
+        at: CellId,
+        ms: f64,
+    },
     /// Stops the cell of a slot on the next boundary.
     RemixSlotStop {
         deck: DeckId,
@@ -843,6 +849,8 @@ const QUANTIZE_SIZES: &[&str] = &["none", "1", "2", "4", "8", "16"];
 pub const MAX_CELL_GAIN_DB: f64 = 12.0;
 /// Semitones the pitch of a remix cell moves by, up or down.
 pub const MAX_CELL_PITCH: f64 = 12.0;
+/// Milliseconds the grid of a remix cell moves by, either way.
+pub const MAX_CELL_GRID_MS: f64 = 1000.0;
 const INPUT_TARGETS: &[&str] = &[
     "deck_a", "deck_b", "deck_c", "deck_d", "aux", "recorder", "fx_send",
 ];
@@ -1557,6 +1565,7 @@ pub const SPECS: &[CommandSpec] = &[
                 kind: ParamKind::Choice(PLAY_DIRECTIONS),
             },
             number("semitones", -MAX_CELL_PITCH, MAX_CELL_PITCH),
+            number("grid_ms", -MAX_CELL_GRID_MS, MAX_CELL_GRID_MS),
         ],
     },
     CommandSpec {
@@ -1676,6 +1685,16 @@ pub const SPECS: &[CommandSpec] = &[
             REMIX_SLOT,
             REMIX_CELL,
             number("semitones", -MAX_CELL_PITCH, MAX_CELL_PITCH),
+        ],
+    },
+    CommandSpec {
+        id: "remix.cell.grid.set",
+        label: "Move the grid of a cell",
+        params: &[
+            DECK,
+            REMIX_SLOT,
+            REMIX_CELL,
+            number("ms", -MAX_CELL_GRID_MS, MAX_CELL_GRID_MS),
         ],
     },
     CommandSpec {
@@ -2943,6 +2962,7 @@ impl Command {
                     gate: read.choice("trigger", TRIGGER_MODES, "latch, gate")? == 1,
                     reverse: read.choice("play", PLAY_DIRECTIONS, "forward, reverse")? == 1,
                     pitch: read.number("semitones")?,
+                    grid_ms: read.number("grid_ms")?,
                 },
             },
             "remix.cell.trigger" => Self::RemixCellTrigger {
@@ -3013,6 +3033,11 @@ impl Command {
                 deck: read.deck()?,
                 at: read.cell()?,
                 semitones: read.number("semitones")?,
+            },
+            "remix.cell.grid.set" => Self::RemixCellGridSet {
+                deck: read.deck()?,
+                at: read.cell()?,
+                ms: read.number("ms")?,
             },
             "remix.slot.stop" => Self::RemixSlotStop {
                 deck: read.deck()?,
@@ -3245,6 +3270,7 @@ impl Command {
             Self::RemixCellBpmClear { .. } => "remix.cell.bpm.clear",
             Self::RemixCellGainSet { .. } => "remix.cell.gain.set",
             Self::RemixCellPitchSet { .. } => "remix.cell.pitch.set",
+            Self::RemixCellGridSet { .. } => "remix.cell.grid.set",
             Self::RemixSlotStop { .. } => "remix.slot.stop",
             Self::RemixSlotVolumeSet { .. } => "remix.slot.volume.set",
             Self::RemixSlotMuteToggle { .. } => "remix.slot.mute.toggle",

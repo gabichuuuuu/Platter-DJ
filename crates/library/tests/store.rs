@@ -510,12 +510,12 @@ fn a_library_from_a_newer_version_is_refused_unchanged() {
     drop(SqliteLibrary::open(&file).unwrap());
     {
         let connection = rusqlite::Connection::open(&file).unwrap();
-        connection.pragma_update(None, "user_version", 10).unwrap();
+        connection.pragma_update(None, "user_version", 11).unwrap();
     }
     let before = std::fs::read(&file).unwrap();
     assert!(matches!(
         SqliteLibrary::open(&file),
-        Err(LibraryError::Newer { version: 10 })
+        Err(LibraryError::Newer { version: 11 })
     ));
     assert_eq!(std::fs::read(&file).unwrap(), before);
 }
@@ -557,7 +557,7 @@ fn a_library_of_the_first_version_is_brought_up_to_date_with_what_it_held() {
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap()
     };
-    assert_eq!(version(&file), 9);
+    assert_eq!(version(&file), 10);
 
     // A file of the second version keeps its preparation list and gains the favourites.
     {
@@ -571,7 +571,7 @@ fn a_library_of_the_first_version_is_brought_up_to_date_with_what_it_held() {
     let library = SqliteLibrary::open(&file).unwrap();
     assert_eq!(library.preparation().unwrap(), Some(list));
     assert!(library.favourites().unwrap().is_empty());
-    assert_eq!(version(&file), 9);
+    assert_eq!(version(&file), 10);
 
     // A file of the fourth version keeps its colours and gains what a deck learns.
     let track = library.track_at(Path::new("/a")).unwrap().unwrap().id;
@@ -585,7 +585,7 @@ fn a_library_of_the_first_version_is_brought_up_to_date_with_what_it_held() {
             .unwrap();
     }
     let mut library = SqliteLibrary::open(&file).unwrap();
-    assert_eq!(version(&file), 9);
+    assert_eq!(version(&file), 10);
     let kept = library.track_at(Path::new("/a")).unwrap().unwrap();
     assert_eq!((kept.colour, kept.key, kept.loudness), (3, None, None));
     library.set_analysis(track, Some(21), Some(-8.5)).unwrap();
@@ -975,6 +975,7 @@ fn cell(slot: usize, cell: usize, path: &str) -> RemixSetCell {
         gate: false,
         reverse: false,
         pitch: 0.0,
+        grid_ms: 0.0,
     }
 }
 
@@ -987,6 +988,7 @@ fn a_remix_set_is_kept_with_its_cells_and_replaced_by_one_of_the_same_name() {
     shot.gate = true;
     shot.reverse = true;
     shot.pitch = -7.0;
+    shot.grid_ms = 35.5;
     let first = library
         .save_remix_set(
             "Warm up",
@@ -1035,6 +1037,8 @@ fn a_remix_set_with_a_cell_outside_the_grid_twice_or_not_a_number_is_refused() {
     fast.bpm = Some(f64::INFINITY);
     let mut high = cell(0, 1, "/b.wav");
     high.pitch = f64::NAN;
+    let mut moved = cell(0, 1, "/b.wav");
+    moved.grid_ms = f64::INFINITY;
     for cells in [
         vec![cell(4, 0, "/a.wav")],
         vec![cell(0, 16, "/a.wav")],
@@ -1042,6 +1046,7 @@ fn a_remix_set_with_a_cell_outside_the_grid_twice_or_not_a_number_is_refused() {
         vec![loud],
         vec![fast],
         vec![high],
+        vec![moved],
     ] {
         assert!(matches!(
             library.save_remix_set("Set", Timestamp(1), &cells),
@@ -1092,11 +1097,75 @@ fn a_library_of_the_eighth_version_keeps_its_remix_sets_with_cells_at_their_own_
     {
         let connection = rusqlite::Connection::open(&file).unwrap();
         connection
-            .execute_batch("ALTER TABLE remix_cell DROP COLUMN pitch; PRAGMA user_version = 8;")
+            .execute_batch(
+                "ALTER TABLE remix_cell DROP COLUMN grid_ms;                  ALTER TABLE remix_cell DROP COLUMN pitch; PRAGMA user_version = 8;",
+            )
             .unwrap();
     }
     let library = SqliteLibrary::open(&file).unwrap();
     let kept = library.remix_set(set).unwrap();
     assert_eq!(kept.cells, [cell(2, 7, "/samples/loop.wav")]);
     assert_eq!(kept.cells[0].pitch, 0.0);
+}
+
+#[test]
+fn a_library_of_the_ninth_version_keeps_its_remix_sets_with_cells_on_their_own_grid() {
+    let directory = directory("upgrade-grid");
+    let file = directory.join("library.db");
+    let mut lowered = cell(1, 4, "/samples/loop.wav");
+    lowered.pitch = -2.0;
+    let set = {
+        let mut library = SqliteLibrary::open(&file).unwrap();
+        library
+            .save_remix_set("Set", Timestamp(1), std::slice::from_ref(&lowered))
+            .unwrap()
+    };
+    {
+        let connection = rusqlite::Connection::open(&file).unwrap();
+        connection
+            .execute_batch("ALTER TABLE remix_cell DROP COLUMN grid_ms; PRAGMA user_version = 9;")
+            .unwrap();
+    }
+    let library = SqliteLibrary::open(&file).unwrap();
+    let kept = library.remix_set(set).unwrap();
+    assert_eq!(kept.cells, [lowered]);
+    assert_eq!(kept.cells[0].grid_ms, 0.0);
+}
+
+/// `docs/behavior/remix-deck.md`, *Samples*: the samples are the files a set keeps and the
+/// tracks shorter than ten seconds; a set deleted takes its files out of the list, and a file
+/// no track names is not listed.
+#[test]
+fn the_samples_are_the_files_of_the_sets_and_the_short_tracks() {
+    let mut library = library("samples");
+    let timed = |library: &mut SqliteLibrary, path: &str, title: &str, seconds: f64| {
+        let tags = TrackTags {
+            seconds: Some(seconds),
+            ..tags(title, "X")
+        };
+        library
+            .import(Path::new(path), &tags, Timestamp(1))
+            .unwrap();
+    };
+    timed(&mut library, "/music/long.mp3", "Long", 300.0);
+    timed(&mut library, "/samples/loop.wav", "Loop", 30.0);
+    timed(&mut library, "/samples/hit.wav", "Hit", 0.5);
+    timed(&mut library, "/music/ten.wav", "Ten", 10.0);
+    add(&mut library, "/music/unknown.mp3", "Unknown", "X");
+    let set = library
+        .save_remix_set(
+            "Set",
+            Timestamp(2),
+            &[cell(0, 0, "/samples/loop.wav"), cell(0, 1, "/gone.wav")],
+        )
+        .unwrap();
+    let samples = Query {
+        source: Source::Samples,
+        column: Column::Title,
+        ..Query::default()
+    };
+    assert_eq!(titles(&library, &samples), ["Hit", "Loop"]);
+    assert_eq!(library.search(&samples).unwrap().total, 2);
+    library.delete_remix_set(set).unwrap();
+    assert_eq!(titles(&library, &samples), ["Hit"]);
 }

@@ -28,8 +28,8 @@ use crate::analyser::{Analyser, PlatterAnalyser, TrackAnalysis};
 use crate::broadcast::{BroadcastSettings, BroadcastSnapshot, Broadcaster, offered};
 use crate::command::{
     CROSSFADER_STEP, ClockMode, Command, CrossfaderDirection, CueStep, Direction, MAX_BPM_STEP,
-    MAX_CEILING_DB, MAX_CELL_GAIN_DB, MAX_CELL_PITCH, MAX_CHANNEL_GAIN_DB, MAX_DRIVE_DB,
-    MAX_FADE_BEATS, MAX_HEADPHONE_GAIN_DB, MAX_KEY_SHIFT, MAX_MARKER_MOVE_SECONDS,
+    MAX_CEILING_DB, MAX_CELL_GAIN_DB, MAX_CELL_GRID_MS, MAX_CELL_PITCH, MAX_CHANNEL_GAIN_DB,
+    MAX_DRIVE_DB, MAX_FADE_BEATS, MAX_HEADPHONE_GAIN_DB, MAX_KEY_SHIFT, MAX_MARKER_MOVE_SECONDS,
     MAX_MASTER_GAIN_DB, MAX_NUDGE, MAX_RELEASE_MS, MAX_SEEK_SECONDS, MIN_CEILING_DB,
     MIN_FADE_BEATS, MIN_RELEASE_MS, MixerMode, MoveMode, MoveSize, SizeStep, SyncMode,
 };
@@ -1669,6 +1669,7 @@ impl Engine {
             | Command::RemixCellBpmClear { .. }
             | Command::RemixCellGainSet { .. }
             | Command::RemixCellPitchSet { .. }
+            | Command::RemixCellGridSet { .. }
             | Command::RemixSlotStop { .. }
             | Command::RemixSlotVolumeSet { .. }
             | Command::RemixSlotMuteToggle { .. }
@@ -1851,6 +1852,12 @@ impl Engine {
             } => {
                 ValueError::check("db", restore.gain_db, -MAX_CELL_GAIN_DB, MAX_CELL_GAIN_DB)?;
                 ValueError::check("semitones", restore.pitch, -MAX_CELL_PITCH, MAX_CELL_PITCH)?;
+                ValueError::check(
+                    "grid_ms",
+                    restore.grid_ms,
+                    -MAX_CELL_GRID_MS,
+                    MAX_CELL_GRID_MS,
+                )?;
                 // The cell of a set holds its own sample or none: what it held goes first, so
                 // a file that cannot be read leaves it empty.
                 self.clear_cell(deck, at)?;
@@ -1915,6 +1922,10 @@ impl Engine {
                     ValueError::check("semitones", semitones, -MAX_CELL_PITCH, MAX_CELL_PITCH)?;
                 // The manual moves the pitch of a cell in semitone steps.
                 self.update_cell(deck, at, |cell| cell.pitch = semitones.round())?;
+            }
+            Command::RemixCellGridSet { deck, at, ms } => {
+                let ms = ValueError::check("ms", ms, -MAX_CELL_GRID_MS, MAX_CELL_GRID_MS)?;
+                self.update_cell(deck, at, |cell| cell.grid_ms = ms)?;
             }
             Command::RemixSlotStop { deck, slot } => {
                 self.send(RtCommand::RemixStop { deck, slot })?;

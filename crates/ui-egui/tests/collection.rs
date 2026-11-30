@@ -2079,6 +2079,7 @@ fn a_remix_set_saved_through_the_browser_is_listed_and_read_back_for_a_deck() {
         gate: false,
         reverse: true,
         pitch: 0.0,
+        grid_ms: 0.0,
     };
     browser.save_remix_set("Peak tools".to_owned(), vec![cell.clone()]);
     wait(&mut browser, |browser| {
@@ -2092,6 +2093,20 @@ fn a_remix_set_saved_through_the_browser_is_listed_and_read_back_for_a_deck() {
             .collect::<Vec<_>>(),
         [("Peak tools", 1)]
     );
+    // Its sample is taken into the collection and listed under *Samples*:
+    // `docs/behavior/remix-deck.md`, *Samples*.
+    wait(&mut browser, |browser| {
+        collection(browser).tracks == Some(1)
+    });
+    change(
+        &mut browser,
+        AppCommand::BrowserNodeSelect {
+            node: BrowserNode::Samples,
+        },
+    );
+    wait(&mut browser, |browser| names(browser).len() == 1);
+    assert!(collection(&browser).samples);
+    assert!(!collection(&browser).current);
     browser.apply(&AppCommand::RemixSetLoad {
         deck: DeckId::C,
         set: listed[0].id,

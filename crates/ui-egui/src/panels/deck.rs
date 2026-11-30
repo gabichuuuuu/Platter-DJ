@@ -17,6 +17,7 @@ use platter_core::{Bpm, Cue, CueKind, DeckId, HotcueSlot};
 use platter_engine::{
     BpmScale, Command, CueStep, DeckKind, DeckSnapshot, Direction, MoveMode, MoveSize, SizeStep,
 };
+use platter_library::RemixSetId;
 
 use crate::command::{Action, AppCommand, DeckPage, DeckSize};
 use crate::cx::{ControlKind, Cx, id};
@@ -120,6 +121,7 @@ pub fn deck(cx: &mut Cx<'_>, rect: Rect, deck: DeckId, view: &View<'_>, state: &
             HEADER_HEIGHT
         },
     };
+    set_drop(cx, rect, deck);
     match snapshot.controls.kind {
         DeckKind::Remix => return remix::deck(cx, rect, deck, view, state, frame()),
         DeckKind::Live => return live::deck(cx, rect, deck, view, frame()),
@@ -222,6 +224,32 @@ pub fn deck(cx: &mut Cx<'_>, rect: Rect, deck: DeckId, view: &View<'_>, state: &
     tempo(cx, tempo_column, deck, snapshot);
 }
 
+/// A remix set dragged from the tree of the browser and released on a deck of any type is
+/// loaded into it, which makes it a remix deck: `docs/behavior/remix-deck.md`, *Remix sets*.
+fn set_drop(cx: &mut Cx<'_>, rect: Rect, deck: DeckId) {
+    if !cx.interactive {
+        return;
+    }
+    let theme = cx.theme;
+    let drop = cx
+        .ui
+        .interact(rect, id(("deck-set-drop", deck.index())), Sense::hover());
+    // egui takes whatever is carried before it checks its type, so a track carried onto the deck
+    // would be lost to the drop of a track if this asked for a set without one held.
+    if drop.dnd_hover_payload::<RemixSetId>().is_none() {
+        return;
+    }
+    cx.painter().rect_stroke(
+        rect,
+        CornerRadius::ZERO,
+        paint::hairline(theme, theme.tokens.color.text_primary),
+        StrokeKind::Inside,
+    );
+    if let Some(set) = drop.dnd_release_payload::<RemixSetId>() {
+        cx.out.emit(AppCommand::RemixSetLoad { deck, set: *set });
+    }
+}
+
 /// A track dragged from the file list and released on the deck is loaded into it.
 fn drop_target(cx: &mut Cx<'_>, rect: Rect, deck: DeckId) {
     let theme = cx.theme;
@@ -281,6 +309,7 @@ pub fn four_deck(cx: &mut Cx<'_>, rect: Rect, deck: DeckId, view: &View<'_>, sta
         padding: FOUR_PADDING,
         header: FOUR_HEADER_HEIGHT,
     };
+    set_drop(cx, rect, deck);
     match snapshot.controls.kind {
         DeckKind::Remix => return remix::deck(cx, rect, deck, view, state, frame()),
         DeckKind::Live => return live::deck(cx, rect, deck, view, frame()),

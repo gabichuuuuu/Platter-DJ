@@ -902,6 +902,7 @@ fn a_cell_of_a_set_is_loaded_with_the_settings_the_set_kept() {
         gate: true,
         reverse: true,
         pitch: -5.0,
+        grid_ms: -40.0,
     };
     rig.send(Command::RemixCellRestore {
         deck: A,
@@ -920,9 +921,18 @@ fn a_cell_of_a_set_is_loaded_with_the_settings_the_set_kept() {
             info.gain_db,
             info.gate,
             info.reverse,
-            info.pitch
+            info.pitch,
+            info.grid_ms
         ),
-        (CellMode::OneShot, restore.bpm, -6.0, true, true, -5.0)
+        (
+            CellMode::OneShot,
+            restore.bpm,
+            -6.0,
+            true,
+            true,
+            -5.0,
+            -40.0
+        )
     );
     assert_eq!(info.path.as_deref(), Some(path.as_path()));
     // A plain load names its file too, and takes the settings of the decode.
@@ -943,6 +953,20 @@ fn a_cell_of_a_set_is_loaded_with_the_settings_the_set_kept() {
         pitch: 12.5,
         ..restore
     };
+    let far = CellRestore {
+        grid_ms: 1001.0,
+        ..restore
+    };
+    assert!(
+        rig.engine
+            .dispatch(Command::RemixCellRestore {
+                deck: A,
+                at,
+                path: path.clone(),
+                restore: far,
+            })
+            .is_err()
+    );
     assert!(
         rig.engine
             .dispatch(Command::RemixCellRestore {
@@ -982,6 +1006,7 @@ fn a_cell_of_a_set_whose_file_is_gone_is_left_empty() {
             gate: false,
             reverse: false,
             pitch: 0.0,
+            grid_ms: 0.0,
         },
     });
     let events = rig.engine.wait_for_loads();
@@ -1025,6 +1050,7 @@ fn a_cell_of_a_set_is_not_analysed() {
             gate: false,
             reverse: false,
             pitch: 0.0,
+            grid_ms: 0.0,
         },
     });
     assert!(rig.engine.wait_for_loads().is_empty());
@@ -1059,6 +1085,7 @@ fn a_whole_set_loads_at_once_into_a_deck_that_held_samples() {
                     gate: false,
                     reverse: false,
                     pitch: 0.0,
+                    grid_ms: 0.0,
                 },
             });
         }
@@ -1081,7 +1108,8 @@ fn the_commands_parse_their_parameters() {
             .iter()
             .map(|(name, value)| {
                 // Choices are text, as the command line gives them.
-                let numeric = ["slot", "cell", "db", "bpm", "level", "semitones"].contains(name);
+                let numeric =
+                    ["slot", "cell", "db", "bpm", "level", "semitones", "grid_ms"].contains(name);
                 let value = match value.parse::<f64>() {
                     Ok(number) if numeric => Value::Number(number),
                     _ => Value::Text((*value).to_owned()),
@@ -1160,6 +1188,7 @@ fn the_commands_parse_their_parameters() {
                 ("trigger", trigger),
                 ("play", play),
                 ("semitones", "-3"),
+                ("grid_ms", "25"),
             ],
         )
     };
@@ -1172,6 +1201,7 @@ fn the_commands_parse_their_parameters() {
                 gate: true,
                 reverse: true,
                 pitch: -3.0,
+                grid_ms: 25.0,
                 ..
             },
             ..
@@ -1506,4 +1536,69 @@ fn a_cued_slot_is_heard_in_the_headphones_before_the_fader() {
     let output = rig.run_channels(0.5, 4);
     let heard = amplitude(&channel(&output, 4, 2), 1_000.0);
     assert!((heard - 0.5).abs() < 0.01, "{heard}");
+}
+
+/// The frame, counted from the next beat, where a click 0.1 s into a one-beat sample is heard
+/// with the grid of its cell at `ms`, in `mode`.
+fn heard_with_grid(name: &str, ms: f64, mode: CellMode) -> i64 {
+    let mut rig = remix_rig();
+    let mut mono = vec![0.0; BEAT];
+    mono[BEAT / 5] = 0.5;
+    load(&mut rig, cell(0, 0), sample_file(name, &mono));
+    rig.send(Command::RemixCellModeSet {
+        deck: A,
+        at: cell(0, 0),
+        mode,
+    });
+    rig.send(Command::RemixCellGridSet {
+        deck: A,
+        at: cell(0, 0),
+        ms,
+    });
+    assert_eq!(
+        rig.engine.snapshot().decks[0].remix.cells[0][0]
+            .as_ref()
+            .unwrap()
+            .grid_ms,
+        ms
+    );
+    let before = rig.run(0.1);
+    trigger(&mut rig, cell(0, 0));
+    let heard = onset(&rig.run(1.0), 0.1).unwrap() + before.len();
+    // The clock places its beat on a frame, either side of the exact time.
+    heard as i64 - BEAT as i64
+}
+
+/// `docs/behavior/remix-deck.md`, *Grid of a cell*: the cell starts on the beat from where the
+/// grid of its sample puts the first beat.
+#[test]
+fn a_cell_starts_on_the_beat_from_where_its_grid_puts_the_first_beat() {
+    let at = BEAT as i64 / 5;
+    let near = |heard: i64, frame: i64| heard.abs_diff(frame) <= 8;
+    let unmoved = heard_with_grid("grid-none", 0.0, CellMode::Loop);
+    assert!(near(unmoved, at), "{unmoved}");
+    // The first beat moved onto the click: the click falls on the beat of the clock.
+    let onto = heard_with_grid("grid-onto", 100.0, CellMode::Loop);
+    assert!(near(onto, 0), "{onto}");
+    // Before the sample, a loop starts that far before its end and goes round.
+    let early = heard_with_grid("grid-early", -100.0, CellMode::Loop);
+    assert!(near(early, 2 * at), "{early}");
+    // A one-shot cannot start before its sample: it starts at its beginning.
+    let once = heard_with_grid("grid-once", -100.0, CellMode::OneShot);
+    assert!(near(once, at), "{once}");
+
+    let mut rig = remix_rig();
+    load(&mut rig, cell(0, 0), sample_file("grid-far", &click(0.25)));
+    for ms in [1000.5, -1000.5, f64::NAN] {
+        assert!(
+            rig.engine
+                .dispatch(Command::RemixCellGridSet {
+                    deck: A,
+                    at: cell(0, 0),
+                    ms,
+                })
+                .is_err(),
+            "{ms}"
+        );
+    }
 }

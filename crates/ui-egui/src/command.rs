@@ -887,7 +887,7 @@ const DECK_PAGES: &[&str] = &["move", "cue", "grid"];
 /// Outputs a device may have, as far as the routing goes.
 pub const MAX_OUTPUTS: u16 = 64;
 const MAX_ROWS: f64 = 1_000_000.0;
-const NODES: &[&str] = &["collection", "preparation", "history"];
+const NODES: &[&str] = &["collection", "preparation", "history", "samples"];
 /// The largest identifier of a playlist or a session: the largest whole number a parameter carries exactly.
 const MAX_NODE_ID: f64 = 9_007_199_254_740_991.0;
 const PLAYLIST: ParamSpec = number("playlist", 1.0, MAX_NODE_ID);
@@ -1343,16 +1343,24 @@ pub enum BrowserNode {
     Preparation,
     /// The history of the session of this run.
     History,
+    /// The samples of the collection: `docs/behavior/remix-deck.md`, *Samples*.
+    Samples,
 }
 
 impl BrowserNode {
-    pub const ALL: [Self; 3] = [Self::Collection, Self::Preparation, Self::History];
+    pub const ALL: [Self; 4] = [
+        Self::Collection,
+        Self::Preparation,
+        Self::History,
+        Self::Samples,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Collection => "collection",
             Self::Preparation => "preparation",
             Self::History => "history",
+            Self::Samples => "samples",
         }
     }
 }

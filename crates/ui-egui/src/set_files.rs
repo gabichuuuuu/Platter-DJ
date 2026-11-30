@@ -20,6 +20,8 @@ const MAX_FOLDER_NAMES: usize = 100;
 /// The gain and the pitch a cell takes, as the engine bounds them.
 const MAX_GAIN_DB: f64 = 12.0;
 const MAX_SEMITONES: f64 = 12.0;
+/// Milliseconds the grid of a cell moves by either way: `platter_engine::MAX_CELL_GRID_MS`.
+const MAX_GRID_MS: f64 = 1000.0;
 
 /// Why a set could not be written or read.
 #[derive(Debug, PartialEq, Eq)]
@@ -175,6 +177,7 @@ fn cell_table(cell: &RemixSetCell, file: &str) -> toml::Table {
     let play = if cell.reverse { "reverse" } else { "forward" };
     put("play", toml::Value::String(play.to_owned()));
     put("semitones", toml::Value::Float(finite(cell.pitch)));
+    put("grid_ms", toml::Value::Float(finite(cell.grid_ms)));
     table
 }
 
@@ -213,6 +216,8 @@ fn read_cell(table: &toml::Table, folder: &Path) -> Option<RemixSetCell> {
     let pitch = finite(number("semitones")?.unwrap_or(0.0))
         .clamp(-MAX_SEMITONES, MAX_SEMITONES)
         .round();
+    // Absent in a manifest of version 1 written before the grid of a cell could move.
+    let grid_ms = finite(number("grid_ms")?.unwrap_or(0.0)).clamp(-MAX_GRID_MS, MAX_GRID_MS);
     Some(RemixSetCell {
         slot,
         cell,
@@ -223,6 +228,7 @@ fn read_cell(table: &toml::Table, folder: &Path) -> Option<RemixSetCell> {
         gate,
         reverse,
         pitch,
+        grid_ms,
     })
 }
 
@@ -288,6 +294,7 @@ mod tests {
             gate: true,
             reverse: true,
             pitch: -5.0,
+            grid_ms: 12.5,
         }
     }
 
@@ -337,7 +344,7 @@ mod tests {
 
         write(&format!(
             "{head}\
-             [[cell]]\nslot = 1\ncell = 1\nfile = \"a.wav\"\ngain_db = 40.0\nsemitones = 6.6\nbpm = 9000.0\n\
+             [[cell]]\nslot = 1\ncell = 1\nfile = \"a.wav\"\ngain_db = 40.0\nsemitones = 6.6\nbpm = 9000.0\ngrid_ms = -4000\n\
              [[cell]]\nslot = 1\ncell = 1\nfile = \"a.wav\"\n\
              [[cell]]\nslot = 5\ncell = 1\nfile = \"a.wav\"\n\
              [[cell]]\nslot = 1\ncell = 2\nfile = \"../a.wav\"\n\
@@ -350,6 +357,8 @@ mod tests {
         let only = &imported.cells[0];
         assert_eq!((only.slot, only.cell), (0, 0));
         assert_eq!((only.gain_db, only.pitch, only.bpm), (12.0, 7.0, None));
+        // A grid past its range is brought to its limit.
+        assert_eq!(only.grid_ms, -1000.0);
         let absolute = folder.join("a.wav");
         write(&format!(
             "{head}[[cell]]\nslot = 1\ncell = 1\nfile = {:?}\n",

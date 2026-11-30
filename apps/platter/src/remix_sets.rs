@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use platter_core::{Bpm, DeckId};
 use platter_engine::{
-    CellId, CellMode, CellRestore, Command, DeckKind, MAX_CELL_GAIN_DB, MAX_CELL_PITCH,
-    RemixSnapshot,
+    CellId, CellMode, CellRestore, Command, DeckKind, MAX_CELL_GAIN_DB, MAX_CELL_GRID_MS,
+    MAX_CELL_PITCH, RemixSnapshot,
 };
 use platter_library::{REMIX_CELLS, REMIX_SLOTS, RemixSet, RemixSetCell};
 
@@ -173,6 +173,7 @@ pub fn kept_cells(remix: &RemixSnapshot) -> Kept {
                 gate: info.gate,
                 reverse: info.reverse,
                 pitch: info.pitch,
+                grid_ms: info.grid_ms,
             });
         }
     }
@@ -214,6 +215,7 @@ pub fn load_commands(deck: DeckId, set: &RemixSet) -> Vec<Command> {
                         gate: kept.gate,
                         reverse: kept.reverse,
                         pitch: kept.pitch.clamp(-MAX_CELL_PITCH, MAX_CELL_PITCH),
+                        grid_ms: kept.grid_ms.clamp(-MAX_CELL_GRID_MS, MAX_CELL_GRID_MS),
                     },
                 },
                 None => Command::RemixCellClear { deck, at },
@@ -244,6 +246,7 @@ mod tests {
             gate: true,
             reverse: false,
             pitch: 0.0,
+            grid_ms: 0.0,
         }
     }
 
@@ -270,6 +273,7 @@ mod tests {
                 gate: true,
                 reverse: false,
                 pitch: 0.0,
+                grid_ms: 0.0,
             }]
         );
     }
@@ -286,6 +290,7 @@ mod tests {
             gate: false,
             reverse: true,
             pitch: 14.0,
+            grid_ms: -2500.0,
         };
         let set = RemixSet {
             id: RemixSetId::new(1),
@@ -320,6 +325,7 @@ mod tests {
         assert!(restored[1].1.reverse);
         // A pitch beyond what a cell takes is brought to its limit.
         assert_eq!(restored[1].1.pitch, MAX_CELL_PITCH);
+        assert_eq!(restored[1].1.grid_ms, -MAX_CELL_GRID_MS);
         let cleared = commands
             .iter()
             .filter(|command| {
@@ -348,6 +354,7 @@ mod tests {
                 gate: false,
                 reverse: false,
                 pitch: 0.0,
+                grid_ms: 0.0,
             }],
             ..Kept::default()
         };
@@ -397,6 +404,7 @@ mod tests {
                 gate: false,
                 reverse: false,
                 pitch: 0.0,
+                grid_ms: 0.0,
             }],
             ..Kept::default()
         };
