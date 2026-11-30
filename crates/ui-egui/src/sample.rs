@@ -12,7 +12,7 @@ use platter_engine::{
     InputSource, InputTarget, Key, Mode, PreviewSnapshot, RecorderSnapshot, RemixSnapshot,
     Snapshot, TrackAnalysis, TrackInfo, Transposed, WaveformPeaks,
 };
-use platter_library::{NodeId, SessionId};
+use platter_library::{NodeId, RemixSetId, SessionId};
 
 use crate::collection::TagWriting;
 use crate::command::{DeckLayout, DeckSize, EffectUnits, WaveColour};
@@ -20,10 +20,10 @@ use crate::i18n::Language;
 use crate::keymap::Keymap;
 use crate::keys::KeyNotation;
 use crate::model::{
-    AnalysisStatus, AudioProblem, AudioState, AudioView, BindingRow, BrowserView, Clock,
-    CollectionView, ControlType, ControllerManager, ControllerRow, DeviceView, FileRow, InputState,
-    MaintenanceOutcome, MidiView, OutputKind, PlaylistRow, RowKind, SessionRow, SettingsView,
-    StreamView, TrackRow, TreeRow, View,
+    AnalysisStatus, AudioProblem, AudioState, AudioView, BindingRow, BroadcastView, BrowserView,
+    Clock, CollectionView, ControlType, ControllerManager, ControllerRow, DeviceView, FileRow,
+    InputState, MaintenanceOutcome, MidiView, OutputKind, PlaylistRow, RemixSetRow, RowKind,
+    SessionRow, SettingsView, StreamView, TrackRow, TreeRow, View,
 };
 
 /// Everything a [`View`] borrows, owned in one place.
@@ -434,6 +434,7 @@ fn controllers() -> ControllerManager {
         learning: false,
         target: DeckId::A,
         importable: vec![PathBuf::from(format!("{FOLDER}/club-controller.toml"))],
+        hid_devices: vec!["Pad controller (HID 1234:abcd, ff00:0001)".to_owned()],
     }
 }
 
@@ -460,6 +461,19 @@ fn audio(state: AudioState) -> AudioView {
 
 fn settings() -> SettingsView {
     SettingsView {
+        broadcast: BroadcastView {
+            host: "192.0.2.10".to_owned(),
+            port: 8000,
+            mount: "/platter.opus".to_owned(),
+            user: "source".to_owned(),
+            password_set: true,
+            kbps: 128,
+            name: "Friday night".to_owned(),
+            description: String::new(),
+            genre: "House".to_owned(),
+            url: String::new(),
+            public: false,
+        },
         device: Some("USB audio interface".to_owned()),
         input_device: Some("USB audio interface".to_owned()),
         clock_outputs: vec!["USB MIDI interface".to_owned()],
@@ -516,6 +530,7 @@ fn settings() -> SettingsView {
         music_folders: vec![PathBuf::from(FOLDER), PathBuf::from("Music/Promos")],
         music_folder: Some(0),
         import_at_start: true,
+        remix_auto_save: false,
         check_at_start: false,
         tag_writing: TagWriting::default(),
         controllers: controllers(),
@@ -554,6 +569,7 @@ fn browser() -> BrowserView {
         ],
         closed_folders: Vec::new(),
         history_open: true,
+        remix_sets_open: true,
         recordings: Some(PathBuf::from("Home/Music/Platter DJ Recordings")),
         // The sample files are invented: the cells show the icon of a file without a cover.
         covers: std::collections::HashMap::new(),
@@ -774,6 +790,7 @@ pub fn two_deck_stems() -> Scene {
 fn remix_grid() -> RemixSnapshot {
     let cell = |name: &str, mode, bpm: Option<f64>| {
         Some(CellInfo {
+            path: None,
             name: Arc::from(name),
             mode,
             bpm: bpm.and_then(|bpm| Bpm::new(bpm).ok()),
@@ -781,6 +798,8 @@ fn remix_grid() -> RemixSnapshot {
             seconds: 7.7,
             gate: false,
             reverse: false,
+            pitch: 0.0,
+            grid_ms: 0.0,
         })
     };
     let mut remix = RemixSnapshot::default();
@@ -800,6 +819,7 @@ fn remix_grid() -> RemixSnapshot {
     remix.waiting = [None, Some(1), None, None];
     remix.muted[1] = true;
     remix.punch[2] = true;
+    remix.key_lock[1] = true;
     remix.volume = [1.0, 0.8, 0.6, 0.9];
     remix.quantize = Some(4);
     remix
@@ -811,7 +831,22 @@ pub fn remix_deck() -> Scene {
     let deck = &mut scene.engine.decks[3];
     deck.controls.kind = DeckKind::Remix;
     *deck.remix = remix_grid();
+    with_remix_sets(&mut scene);
     scene
+}
+
+/// Two remix sets kept in the library, the list a remix deck loads from.
+fn with_remix_sets(scene: &mut Scene) {
+    if let Some(collection) = &mut scene.browser.collection {
+        collection.remix_sets = [(1, "Warm-up tools", 12), (2, "Peak percussion", 9)]
+            .into_iter()
+            .map(|(id, name, cells)| RemixSetRow {
+                id: RemixSetId::new(id),
+                name: name.to_owned(),
+                cells,
+            })
+            .collect();
+    }
 }
 
 /// The two-deck state with deck B a remix deck playing its grid.
@@ -820,6 +855,7 @@ pub fn two_deck_remix() -> Scene {
     let deck = &mut scene.engine.decks[1];
     deck.controls.kind = DeckKind::Remix;
     *deck.remix = remix_grid();
+    with_remix_sets(&mut scene);
     scene
 }
 

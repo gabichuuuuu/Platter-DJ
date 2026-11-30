@@ -1,5 +1,6 @@
 //! Mapping files and MIDI bytes are untrusted input: random ones must never panic.
-//! Behaviour note: `docs/behavior/controllers.md`, section *Limits*.
+//! Behaviour notes: `docs/behavior/controllers.md`, section *Limits*, and
+//! `docs/behavior/hid-controllers.md`, *Lights*.
 
 #![allow(clippy::unwrap_used)]
 
@@ -105,8 +106,76 @@ fn message() -> impl Strategy<Value = Vec<u8>> {
         .prop_map(|(status, first, second)| vec![status, first, second & 0x7F])
 }
 
+/// An output report and a light on it, each key at most once, with values in and out of range.
+fn lights() -> impl Strategy<Value = String> {
+    (
+        0u32..300,
+        0u32..1100,
+        prop::sample::select(vec!["bit", "byte", "word", "nib"]),
+        0u32..1100,
+        0u32..10,
+        prop::sample::select(vec![
+            "deck.playing",
+            "deck.hotcue",
+            "clock.snap",
+            "deck.none",
+        ]),
+        prop::sample::select(vec![
+            "",
+            "deck = \"a\"
+",
+            "deck = \"z\"
+",
+            "deck = 3
+",
+        ]),
+        prop::sample::select(vec![
+            "",
+            "slot = 1
+",
+            "slot = 9
+",
+            "slot = -1
+",
+        ]),
+        prop::sample::select(vec![
+            "",
+            "on = 127
+",
+            "on = 300
+",
+            "off = 1.5
+",
+        ]),
+    )
+        .prop_map(
+            |(report, length, kind, byte, bit, state, deck, slot, value)| {
+                format!(
+                    "[[hid_report]]
+report = {report}
+length = {length}
+
+[[light]]
+                 hid = \"{kind} {report} {byte} {bit}\"
+state = \"{state}\"
+{deck}{slot}{value}"
+                )
+            },
+        )
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
+
+    #[test]
+    fn random_lights_never_panic(entries in prop::collection::vec(lights(), 1..4)) {
+        let source: String = entries.concat();
+        if let Ok(mapping) = Mapping::parse(&source) {
+            for report in mapping.hid_output(|_| true) {
+                prop_assert!(!report.is_empty() && report.len() <= 1024);
+            }
+        }
+    }
 
     #[test]
     fn random_bytes_never_panic(messages in prop::collection::vec(

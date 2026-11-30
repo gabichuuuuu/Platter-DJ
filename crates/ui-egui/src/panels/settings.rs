@@ -31,6 +31,7 @@ use crate::widgets::field;
 use crate::widgets::key::{self, KeySpec, Press};
 use crate::widgets::value::{self, Steps, ValueSpec};
 
+mod broadcast;
 mod input;
 mod sync;
 
@@ -102,6 +103,8 @@ pub struct SettingsMemory {
     pub decks_scroll: f32,
     /// How far the Layouts page is scrolled.
     pub layouts_scroll: f32,
+    /// How far the Broadcasting page is scrolled.
+    pub broadcast_scroll: f32,
 }
 
 pub fn settings(
@@ -163,8 +166,10 @@ pub fn settings(
             SettingsPage::Sync => "settings.sync",
             SettingsPage::General => "settings.general",
             SettingsPage::Decks => "settings.decks",
+            SettingsPage::RemixDecks => "settings.remix_decks",
             SettingsPage::Mixer => "settings.mixer",
             SettingsPage::Recording => "settings.recording",
+            SettingsPage::Broadcasting => "settings.broadcasting",
             SettingsPage::Layouts => "settings.layouts",
             SettingsPage::Library => "settings.library",
             SettingsPage::Controllers => "settings.controllers",
@@ -220,6 +225,7 @@ pub fn settings(
             (DECKS_PAGE_HEIGHT, &mut memory.decks_scroll),
             |cx, page| decks_page(cx, page, view),
         ),
+        SettingsPage::RemixDecks => remix_page(cx, page_rect, view),
         SettingsPage::Mixer => scrolled(
             cx,
             page_rect,
@@ -227,6 +233,12 @@ pub fn settings(
             |cx, page| mixer_page(cx, page, view),
         ),
         SettingsPage::Recording => recording_page(cx, page_rect, view),
+        SettingsPage::Broadcasting => scrolled(
+            cx,
+            page_rect,
+            (broadcast::PAGE_HEIGHT, &mut memory.broadcast_scroll),
+            |cx, page| broadcast::broadcast_page(cx, page, view),
+        ),
         SettingsPage::Layouts => scrolled(
             cx,
             page_rect,
@@ -1703,12 +1715,13 @@ fn controllers_page(cx: &mut Cx<'_>, page: Rect, view: &View<'_>) {
         );
     }
 
-    // Its input, from the inputs of the system.
+    // Its input, from the MIDI inputs and then the HID devices of the system.
     top += 44.0;
     let control = setting(cx, page, top, "settings.midi_input");
     let inputs: Vec<Choice<'_>> = manager
         .inputs
         .iter()
+        .chain(&manager.hid_devices)
         .map(|label| Choice {
             label,
             enabled: true,
@@ -1718,9 +1731,11 @@ fn controllers_page(cx: &mut Cx<'_>, page: Rect, view: &View<'_>) {
         manager
             .inputs
             .iter()
+            .chain(&manager.hid_devices)
             .position(|input| *input == controller.input)
     });
     let input_names = manager.inputs.clone();
+    let midi_count = input_names.len();
     let chosen = index.unwrap_or(0);
     let input_rect = Rect::from_min_size(control.min, egui::vec2(240.0, tokens.size.button_h));
     choice::select(
@@ -1734,9 +1749,15 @@ fn controllers_page(cx: &mut Cx<'_>, page: Rect, view: &View<'_>) {
             enabled: controller.is_some() && !inputs.is_empty(),
         },
         move |input| {
-            AppCommand::MidiInputSet {
-                index: chosen,
-                input: input_names.get(input).cloned().unwrap_or_default(),
+            match input.checked_sub(midi_count) {
+                Some(device) => AppCommand::MidiHidSet {
+                    index: chosen,
+                    device,
+                },
+                None => AppCommand::MidiInputSet {
+                    index: chosen,
+                    input: input_names.get(input).cloned().unwrap_or_default(),
+                },
             }
             .into()
         },
@@ -2672,6 +2693,45 @@ fn library_page(cx: &mut Cx<'_>, page: Rect, view: &View<'_>) {
 }
 
 /// A setting that is on or off: a key that toggles it, lit while it is on.
+/// The Remix Decks page: `docs/behavior/remix-deck.md`, *Preferences*.
+fn remix_page(cx: &mut Cx<'_>, page: Rect, view: &View<'_>) {
+    let top = section(cx, page, 20.0, "settings.remix_samples_section");
+    switch(
+        cx,
+        page,
+        top,
+        Switch {
+            name: "settings.remix_one_shots",
+            help: "settings.remix_one_shots_help",
+            on: view.engine.remix_one_shot_unquantized,
+            action: Command::RemixOneShotQuantizeToggle.into(),
+        },
+    );
+    switch(
+        cx,
+        page,
+        top + 50.0,
+        Switch {
+            name: "settings.remix_autogain",
+            help: "settings.remix_autogain_help",
+            on: view.engine.remix_autogain,
+            action: Command::RemixAutogainToggle.into(),
+        },
+    );
+    let top = section(cx, page, top + 120.0, "settings.remix_sets_section");
+    switch(
+        cx,
+        page,
+        top,
+        Switch {
+            name: "settings.remix_auto_save",
+            help: "settings.remix_auto_save_help",
+            on: view.settings.remix_auto_save,
+            action: AppCommand::RemixSetAutoSaveToggle.into(),
+        },
+    );
+}
+
 struct Switch {
     name: &'static str,
     help: &'static str,

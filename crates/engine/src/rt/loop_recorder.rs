@@ -7,11 +7,14 @@
 //! undo and redo swap the two, which takes no time. For the swap to be right `previous` must
 //! hold the whole loop as it was before the layer, so a layer that starts after the buffers
 //! went apart (after an overdub, an undo or a redo) first copies the frames it does not touch,
-//! a bounded chunk per block. The same chunks clear what a first pass ended early left behind.
+//! a bounded chunk per block. The same chunks clear what a first pass ended early left behind,
+//! and copy the loop into a cell of a remix deck.
 
 use platter_core::{DeckId, SampleRate};
 use platter_dsp::Frame;
 use platter_dsp::smooth::Smoothed;
+
+use super::remix::CellId;
 
 /// The longest loop, in seconds: 8 bars at 60 beats per minute.
 pub const MAX_LOOP_SECONDS: f64 = 32.0;
@@ -90,6 +93,36 @@ impl Layer {
     }
 }
 
+/// A copy of the loop on its way to a cell of a remix deck: `docs/behavior/remix-deck.md`,
+/// *Capture*. The control side allocates room for the longest loop; the processor fills it a
+/// chunk per block and hands it back, whole or not.
+#[derive(Debug)]
+pub struct LoopCopy {
+    pub deck: DeckId,
+    pub at: CellId,
+    /// The load of the cell the copy belongs to.
+    pub generation: u64,
+    /// Interleaved stereo frames of the loop.
+    pub samples: Vec<f32>,
+    /// The copy holds the whole loop; false when there was none to take or it changed first.
+    pub whole: bool,
+    /// The tempo the loop was recorded at, when whole.
+    pub bpm: f64,
+}
+
+impl LoopCopy {
+    pub fn new(rate: SampleRate, deck: DeckId, at: CellId, generation: u64) -> Self {
+        Self {
+            deck,
+            at,
+            generation,
+            samples: Vec::with_capacity(capacity(rate) * 2),
+            whole: false,
+            bpm: 0.0,
+        }
+    }
+}
+
 /// What waits for the copy and the fade before the buffers are swapped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pending {
@@ -132,6 +165,12 @@ pub(super) struct LoopRecorder {
     can_undo: bool,
     can_redo: bool,
     pending: Option<Pending>,
+    /// The tempo the loop was recorded at.
+    bpm: f64,
+    /// The copy into a cell under way, and the next frame it reaches.
+    capture: Option<(Box<LoopCopy>, usize)>,
+    /// A copy that ended, waiting to go back to the control side.
+    ended: Option<Box<LoopCopy>>,
     level: Smoothed,
     input: Smoothed,
     dry: Smoothed,
@@ -141,7 +180,7 @@ pub(super) struct LoopRecorder {
 
 impl LoopRecorder {
     pub(super) fn new(rate: SampleRate) -> Self {
-        let capacity = (MAX_LOOP_SECONDS * rate.as_f64()).ceil() as usize;
+        let capacity = capacity(rate);
         let fade = |value| Smoothed::new(value, rate, FADE_MS);
         let mut recorder = Self {
             rate,
@@ -167,6 +206,9 @@ impl LoopRecorder {
             can_undo: false,
             can_redo: false,
             pending: None,
+            bpm: FALLBACK_BPM,
+            capture: None,
+            ended: None,
             level: fade(1.0),
             input: fade(0.0),
             dry: fade(1.0),
@@ -268,7 +310,8 @@ impl LoopRecorder {
         } else if self.waiting.is_some() {
             self.waiting = None;
         } else if self.length == 0 {
-            let frames = seconds(self.fitting_bars(bpm), usable(bpm)) * self.rate.as_f64();
+            self.bpm = usable(bpm);
+            let frames = seconds(self.fitting_bars(bpm), self.bpm) * self.rate.as_f64();
             self.waiting = Some((frames.round() as usize).clamp(1, self.capacity));
         } else {
             self.play();
@@ -312,6 +355,7 @@ impl LoopRecorder {
         self.waiting = None;
         self.first_pass = false;
         self.end_overdub();
+        self.end_capture();
         self.pending = Some(Pending::Delete);
         if !self.running {
             self.reset();
@@ -325,7 +369,37 @@ impl LoopRecorder {
         self.level.set(1.0);
     }
 
+    /// Starts a copy of the loop into `copy` and gives back the one it replaces. While there is
+    /// no loop to take whole (nothing recorded, a pass or an overdub under way, an undo, a redo
+    /// or a delete waiting), `copy` itself goes back at once, not whole.
+    pub(super) fn capture(&mut self, mut copy: Box<LoopCopy>) -> Option<Box<LoopCopy>> {
+        copy.samples.clear();
+        copy.whole = false;
+        let ready = matches!(self.phase(), LoopPhase::Playing | LoopPhase::Paused)
+            && self.pending.is_none()
+            && copy.samples.capacity() >= self.length * 2;
+        if !ready {
+            return Some(copy);
+        }
+        self.capture.replace((copy, 0)).map(|(copy, _)| copy)
+    }
+
+    /// The copy that ended since the last call.
+    pub(super) fn take_copy(&mut self) -> Option<Box<LoopCopy>> {
+        self.ended.take()
+    }
+
+    /// Ends the copy under way, whole only if it reached the end of the loop.
+    fn end_capture(&mut self) {
+        if self.ended.is_none()
+            && let Some((copy, _)) = self.capture.take()
+        {
+            self.ended = Some(copy);
+        }
+    }
+
     fn begin_overdub(&mut self) {
+        self.end_capture();
         self.overdub = true;
         self.input.set(1.0);
         if self.apart {
@@ -347,6 +421,7 @@ impl LoopRecorder {
     }
 
     fn reset(&mut self) {
+        self.end_capture();
         self.length = 0;
         self.position = 0;
         self.running = false;
@@ -396,6 +471,24 @@ impl LoopRecorder {
             }
             self.copy = (to < self.length).then_some(to);
         }
+        // After the clearing, and after the input of an overdub that ended has faded out: both
+        // change what the copy reads.
+        if self.clear.is_none()
+            && self.input.is_settled()
+            && let Some((copy, from)) = self.capture.as_mut()
+        {
+            let to = (*from + CHUNK_FRAMES).min(self.length);
+            if let Some(chunk) = self.current.get(*from * 2..to * 2) {
+                // Within the capacity checked when the copy started: no allocation.
+                copy.samples.extend_from_slice(chunk);
+            }
+            *from = to;
+            if to >= self.length {
+                copy.whole = copy.samples.len() == self.length * 2;
+                copy.bpm = self.bpm;
+                self.end_capture();
+            }
+        }
         if self.stopping && self.level.is_settled() {
             self.running = false;
             self.stopping = false;
@@ -428,6 +521,7 @@ impl LoopRecorder {
                 self.can_redo = false;
             }
         }
+        self.end_capture();
         std::mem::swap(&mut self.current, &mut self.previous);
         self.apart = true;
         self.layer = None;
@@ -512,6 +606,11 @@ impl LoopRecorder {
         }
         (dry, out)
     }
+}
+
+/// The frames of the longest loop at `rate`.
+fn capacity(rate: SampleRate) -> usize {
+    (MAX_LOOP_SECONDS * rate.as_f64()).ceil() as usize
 }
 
 fn usable(bpm: f64) -> f64 {

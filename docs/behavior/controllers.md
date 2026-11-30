@@ -192,7 +192,8 @@ The Controllers page of the preferences, as the design system draws it:
 | `midi.controller.add` | A new controller on the first input no controller uses, with an empty mapping file of its own |
 | `midi.controller.remove` | `index`: the controller leaves the settings; its mapping file stays on disk |
 | `midi.controller.select` | `index`: the controller the page shows |
-| `midi.input.set` | `index`, `input`: the input the controller listens to |
+| `midi.input.set` | `index`, `input`: the MIDI input the controller listens to |
+| `midi.hid.set` | `index`, `device`: the controller reads the HID device of that place in the list the page offers after the MIDI inputs (`docs/behavior/hid-controllers.md`) |
 | `midi.mapping.import` | `index`, `path`: the mapping file at `path` is copied into the folder of the settings and becomes the mapping of the controller |
 | `midi.mapping.export` | `index`, `folder`: the mapping is written into `folder` under the name of its file, never over a file that is there |
 | `midi.binding.select` | `index`: the assignment Learn, Duplicate and Delete act on |

@@ -160,6 +160,13 @@ Everything known to be missing, unfinished or not yet listened to.
   analysis or tapped, typed or stepped in by hand.
 - The metronome of the master clock clicks on the headphones only, so a device with two
   outputs does not play it, and nobody has listened to it.
+- An effect unit has a pattern mode, a drum machine with sounds of its own in time with the
+  master clock. Its kit, steps and knobs are not kept between sessions, and nobody has listened
+  to its sounds or to the ducking over a real track (`docs/behavior/pattern-player.md`).
+- The mix can be sent to an Icecast server, set on the Broadcasting page of the preferences,
+  in Opus only, with no proxy and no TLS: the password crosses the network unencrypted, and it is
+  asked for again in each session. Its key is on that page, not in the header. It has been tried
+  against a server on the same machine only (`docs/behavior/broadcasting.md`).
 - The input of a device feeds live decks and the auxiliary input, chosen on the Input page of
   the preferences; it has been measured with synthesised signals only, never with a real input
   device; a live deck shows its input, its level and its type (`docs/behavior/live-input.md`).
@@ -168,8 +175,18 @@ Everything known to be missing, unfinished or not yet listened to.
   timings were measured, never a real MIDI device (`docs/behavior/midi-clock.md`). There is no
   Link.
 - A deck can be a remix deck, a grid of samples that start on the beats of the master clock,
-  shown in the place of the deck and chosen on the Input page of the preferences; there is no capture from the loop recorder, no key lock, filter or effect send in a slot and no
-  saving of a set (`docs/behavior/remix-deck.md`).
+  shown in the place of the deck and chosen on the Input page of the preferences; the Remix Decks
+  page sets whether one-shots wait for the quantize and whether samples get autogain. Each slot
+  has a filter, a send to the effects and a cue to the headphones, and a cell takes a loop from
+  another deck or from the loop recorder. The header saves the grid as a set in the library and
+  loads a set kept there, with captures written as files into the folder `Samples` beside the
+  library; the tree of the browser lists the sets, their menu loads, exports or deletes one, a
+  set exported as a folder is imported back, and a preference saves a set again on each
+  change. A slot can keep the pitch of its cells with key
+  lock, on the key lock threads, and a cell can be shifted by semitones under it and have the
+  grid of its sample moved; nobody has
+  listened to the cells with real samples
+  (`docs/behavior/remix-deck.md`).
 - Key lock softens the attack of kicks, the first milliseconds after a jump play with the
   pitch following the speed, a track below 32 kHz plays without it, and nobody has listened to
   it; only synthesised signals were measured (`docs/decisions/0021-key-lock-stretch.md`). The
@@ -220,9 +237,14 @@ Everything known to be missing, unfinished or not yet listened to.
   (`docs/behavior/browser.md`).
 - MIDI controllers are added on the Controllers page of the preferences, each with a mapping
   file and a learn mode (`docs/behavior/controllers.md`); the status header shows how many are
-  open and lights on their messages. There are no lights on the controllers yet. No real
+  open and lights on their messages. A MIDI controller has no lights yet. No real
   controller has been tried: the path from a MIDI input to the engine is tested with invented
   messages only.
+- A controller can read a HID device instead of a MIDI input, chosen on the same page, and
+  learn its buttons and faders; a fader of 16 bits is written by hand. Its mapping can light the
+  keys of the device from the state of the decks, in output reports written by hand
+  (`docs/behavior/hid-controllers.md`). Its reports, both ways, are tested with invented ones
+  only: no real HID controller has been tried.
 
 </details>
 

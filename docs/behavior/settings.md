@@ -165,6 +165,12 @@ their files split at (`recorder.folder.set`, `recorder.folder.reset`, `recorder.
 `docs/behavior/recording.md`, *Preferences*. *Restore defaults* gives back the default folder,
 `mix` and 2048 MiB.
 
+### Broadcasting
+
+The server, the stream and the key of the broadcast, kept under `[broadcast]` except the
+password, which is held for the session only: `docs/behavior/broadcasting.md`, *The settings
+page*. *Restore defaults* gives back the defaults of the server and removes the password.
+
 ### Library
 
 | Setting | Command | Notes |
@@ -197,7 +203,7 @@ Platter keeps its files in a folder of its own inside the configuration folder o
 
 | File | Content |
 | --- | --- |
-| `settings.toml` | Language, tooltips, audio device, sample rate, buffer size, routing, crossfader curve, the settings of the Input, Sync, Decks, Mixer, Recording and Library pages, the folder the file selector showed last and its extra roots |
+| `settings.toml` | Language, tooltips, audio device, sample rate, buffer size, routing, crossfader curve, the settings of the Input, Sync, Decks, Mixer, Recording, Broadcasting (without the password) and Library pages, the folder the file selector showed last and its extra roots |
 | `library.sqlite` | The collection, playlists, history, preparation list and favourites (`docs/behavior/library.md`) |
 | `Backup/library-*.sqlite` | The 20 newest copies of the library, one made each time it opens changed since the last copy (`docs/behavior/library.md`, *Backups*) |
 | `keymap.toml` | The keyboard shortcuts (`docs/behavior/keyboard.md`) |

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use platter_core::DeckId;
 use platter_engine::Snapshot;
-use platter_library::{NodeId, SessionId};
+use platter_library::{NodeId, RemixSetId, SessionId};
 
 use crate::collection::TagWriting;
 use crate::command::{DeckLayout, DeckSize, EffectUnits, ListColumn, SortColumn, WaveColour};
@@ -189,12 +189,36 @@ pub struct SettingsView {
     pub music_folder: Option<usize>,
     /// Their music is imported when Platter starts.
     pub import_at_start: bool,
+    /// The set of a remix deck is saved on each change.
+    pub remix_auto_save: bool,
     /// The collection is checked, with the maintenance open, when Platter starts.
     pub check_at_start: bool,
     /// What Platter writes into the files.
     pub tag_writing: TagWriting,
     /// The controllers of the settings, for the Controllers page.
     pub controllers: ControllerManager,
+    /// The settings of the Broadcasting page.
+    pub broadcast: BroadcastView,
+}
+
+/// What the Broadcasting page shows: `docs/behavior/broadcasting.md`. It holds nothing of the
+/// password but whether one is set.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BroadcastView {
+    pub host: String,
+    pub port: u16,
+    pub mount: String,
+    pub user: String,
+    pub password_set: bool,
+    /// Kilobits per second.
+    pub kbps: u32,
+    pub name: String,
+    pub description: String,
+    pub genre: String,
+    /// The address of a web page of the stream.
+    pub url: String,
+    /// A public directory may list the stream.
+    pub public: bool,
 }
 
 /// What the Controllers page of the preferences shows: `docs/behavior/controllers.md`.
@@ -203,6 +227,9 @@ pub struct ControllerManager {
     pub controllers: Vec<ControllerRow>,
     /// The MIDI inputs of the system, by name.
     pub inputs: Vec<String>,
+    /// The HID devices of the system, by the label the page shows: offered after the MIDI
+    /// inputs.
+    pub hid_devices: Vec<String>,
     /// The controller the page shows.
     pub selected: Option<usize>,
     /// The assignment Learn, Duplicate and Delete act on.
@@ -219,6 +246,7 @@ impl Default for ControllerManager {
         Self {
             controllers: Vec::new(),
             inputs: Vec::new(),
+            hid_devices: Vec::new(),
             selected: None,
             binding: None,
             learning: false,
@@ -397,6 +425,18 @@ pub enum PlaylistFileOutcome {
         tracks: usize,
         skipped: usize,
     },
+    /// A remix set written as a folder: its name, the cells written and those left out.
+    SetExported {
+        folder: String,
+        cells: usize,
+        skipped: usize,
+    },
+    /// A remix set read from a folder, under the name it was kept as.
+    SetImported {
+        name: String,
+        cells: usize,
+        skipped: usize,
+    },
     Failed,
 }
 
@@ -419,6 +459,15 @@ pub enum MaintenanceOutcome {
     Failed,
 }
 
+/// A remix set kept in the library: `docs/behavior/remix-deck.md`, *Remix sets*.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RemixSetRow {
+    pub id: RemixSetId,
+    pub name: String,
+    /// Cells that hold a sample.
+    pub cells: usize,
+}
+
 /// The collection as the browser shows it: its node in the tree and the state of the
 /// library behind it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -431,6 +480,8 @@ pub struct CollectionView {
     pub matched: Option<usize>,
     /// The list shows the whole collection.
     pub current: bool,
+    /// The list shows the samples of the collection.
+    pub samples: bool,
     /// The playlist the list shows, if it shows one.
     pub playlist: Option<NodeId>,
     /// The session whose history the list shows, if it shows one.
@@ -441,6 +492,8 @@ pub struct CollectionView {
     pub sessions: Vec<SessionRow>,
     /// The folders and playlists of the library, in the order of the tree.
     pub playlists: Vec<PlaylistRow>,
+    /// The remix sets kept in the library, by name.
+    pub remix_sets: Vec<RemixSetRow>,
     pub importing: bool,
     /// The files the import running has looked at so far.
     pub import_looked: usize,
@@ -486,6 +539,8 @@ pub struct BrowserView {
     pub closed_folders: Vec<NodeId>,
     /// The earlier sessions show under *History*.
     pub history_open: bool,
+    /// The remix sets show under *Remix sets*.
+    pub remix_sets_open: bool,
     /// The folder of the mix recorder, which *Recordings* shows; `None` without one.
     pub recordings: Option<PathBuf>,
     /// The covers read of the tracks of the list, by path.

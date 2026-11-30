@@ -5,6 +5,8 @@
 
 mod common;
 
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,10 +16,10 @@ use common::{RATE, Rig, sine_file};
 use platter_core::{CueKind, DeckId, HotcueSlot, Stem};
 use platter_engine::rt::RECORDER_QUEUE_SECONDS;
 use platter_engine::{
-    Band, BpmScale, CellId, CellMode, ClockMode, Command, CrossfaderCurve, CrossfaderDirection,
-    CrossfaderSide, CueStep, DeckKind, Direction, EffectKind, EqModel, Event, FilterModel,
-    FxRouting, FxUnit, InputSource, InputTarget, LoopSource, MixerMode, MoveMode, Output, SizeStep,
-    SyncMode, UnitMode,
+    Band, BpmScale, BroadcastSettings, BroadcastState, CellId, CellMode, ClockMode, Command,
+    CrossfaderCurve, CrossfaderDirection, CrossfaderSide, CueStep, DeckKind, Direction, EffectKind,
+    EqModel, Event, FilterModel, FxRouting, FxUnit, InputSource, InputTarget, LoopSource,
+    MixerMode, MoveMode, Output, Server, SizeStep, SyncMode, UnitMode,
 };
 use platter_testkit::alloc::{CountingAllocator, count};
 
@@ -30,6 +32,7 @@ fn commands() -> Vec<Command> {
     use DeckId::{A, B, C, D};
     let one = FxUnit::ALL[0];
     let two = FxUnit::ALL[1];
+    let three = FxUnit::ALL[2];
     vec![
         // The mix recorder takes the master through all of it, with a cut halfway.
         Command::RecorderToggle,
@@ -102,6 +105,20 @@ fn commands() -> Vec<Command> {
             unit: two,
             routing: FxRouting::PostFader,
         },
+        // The pattern player of unit 3 plays over deck C and ducks it.
+        Command::MixerFxAssignToggle {
+            deck: C,
+            unit: three,
+        },
+        Command::FxUnitModeSet {
+            unit: three,
+            mode: UnitMode::Pattern,
+        },
+        Command::FxPatternDuckSet {
+            unit: three,
+            amount: 0.8,
+        },
+        Command::FxPatternPlayToggle { unit: three },
         Command::MixerEffectSelect {
             deck: A,
             effect: EffectKind::Gater,
@@ -574,8 +591,45 @@ fn process_neither_allocates_nor_frees() {
     rig.send(Command::RecorderToggle);
     run(&mut rig, 2);
     rig.engine.finish_recording(WAIT);
-    // The loop recorder: a pass of a bar, an overdub, undo and redo, an overdub that copies
-    // the loop while an undo waits for the copy, then delete, each with its fades.
+    // A broadcast on air takes the master through its own queue to a server on the loopback
+    // interface, which takes the stream and reads it to its end.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut buffer = [0u8; 4096];
+        let read = socket.read(&mut buffer).unwrap();
+        assert!(buffer[..read].ends_with(b"\r\n\r\n"));
+        socket.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").unwrap();
+        while socket.read(&mut buffer).is_ok_and(|read| read > 0) {}
+    });
+    rig.engine
+        .set_broadcast(BroadcastSettings {
+            server: Server {
+                host: "127.0.0.1".to_owned(),
+                port,
+                ..Server::default()
+            },
+            ..BroadcastSettings::default()
+        })
+        .unwrap();
+    rig.send(Command::BroadcastToggle);
+    let deadline = std::time::Instant::now() + WAIT;
+    while rig.engine.snapshot().broadcast.state != BroadcastState::OnAir {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the stand-in server did not answer"
+        );
+        rig.engine.poll();
+        run(&mut rig, 1);
+    }
+    run(&mut rig, 20);
+    rig.send(Command::BroadcastToggle);
+    run(&mut rig, 2);
+    server.join().unwrap();
+    // The loop recorder: a pass of a bar, a copy into a cell and one an overdub cuts short,
+    // an overdub, undo and redo, an overdub that copies the loop while an undo waits for the
+    // copy, then delete, each with its fades.
     rig.send(Command::MixerModeSet {
         mode: MixerMode::Internal,
     });
@@ -586,7 +640,22 @@ fn process_neither_allocates_nor_frees() {
     });
     rig.send(Command::LoopRecorderRecord);
     run(&mut rig, 260);
+    let into = CellId::new(3, 15).expect("a cell of the grid");
     for (command, blocks) in [
+        (
+            Command::RemixCellCaptureRecorder {
+                deck: DeckId::D,
+                at: into,
+            },
+            10,
+        ),
+        (
+            Command::RemixCellCaptureRecorder {
+                deck: DeckId::D,
+                at: into,
+            },
+            0,
+        ),
         (Command::LoopRecorderRecord, 100),
         (Command::LoopRecorderRecord, 5),
         (Command::LoopRecorderUndo, 10),
@@ -759,6 +828,33 @@ fn process_neither_allocates_nor_frees() {
             deck: DeckId::C,
             slot: 0,
         },
+        // The filter, the effect send and the cue of a slot.
+        Command::RemixSlotFilterSet {
+            deck: DeckId::C,
+            slot: 0,
+            position: -0.6,
+        },
+        Command::RemixSlotFxSendToggle {
+            deck: DeckId::C,
+            slot: 0,
+        },
+        Command::RemixSlotCueToggle {
+            deck: DeckId::C,
+            slot: 0,
+        },
+        Command::RemixSlotFilterSet {
+            deck: DeckId::C,
+            slot: 0,
+            position: 0.7,
+        },
+        Command::RemixSlotFxSendToggle {
+            deck: DeckId::C,
+            slot: 0,
+        },
+        Command::RemixSlotCueToggle {
+            deck: DeckId::C,
+            slot: 0,
+        },
     ] {
         rig.send(command);
         run(&mut rig, 3);
@@ -801,6 +897,11 @@ fn process_neither_allocates_nor_frees() {
         kind: DeckKind::Track,
     });
     run(&mut rig, 5);
+    // The pattern player stops and rings out, so the pitch below is that of the deck alone.
+    rig.send(Command::FxPatternPlayToggle {
+        unit: FxUnit::ALL[2],
+    });
+    run(&mut rig, 300);
 
     // Key lock engaged for long enough to hold, with no jump: its pitch shows that the
     // stretch played what was counted.

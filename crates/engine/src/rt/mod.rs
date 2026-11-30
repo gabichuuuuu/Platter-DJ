@@ -49,7 +49,7 @@ pub use effects::{FxRouting, UNITS};
 pub use input::{INPUT_CHANNELS, InputFeed, InputFrame, InputSource};
 
 pub use lock::Stretcher;
-pub use loop_recorder::{LOOP_BARS, LoopPhase, LoopSource, MAX_LOOP_SECONDS};
+pub use loop_recorder::{LOOP_BARS, LoopCopy, LoopPhase, LoopSource, MAX_LOOP_SECONDS};
 pub use midi_clock::{ClockEvent, ClockMessage, TICKS_PER_BEAT};
 pub use processor::Processor;
 pub use recorder::Recorded;
@@ -66,6 +66,10 @@ pub const COMMAND_CAPACITY: usize = 256;
 /// Seconds of the master the queue of the recorder holds, so the disk may fall behind that
 /// long before a frame is dropped: `docs/behavior/recording.md`.
 pub const RECORDER_QUEUE_SECONDS: usize = 4;
+
+/// Seconds of the master the queue of the broadcast holds, so the connection may stall that
+/// long before a frame is dropped: `docs/behavior/broadcasting.md`.
+pub const BROADCAST_QUEUE_SECONDS: usize = 4;
 
 /// Messages of the MIDI clock the queue to its sender holds: more than six seconds at the
 /// fastest tempo of the clock.
@@ -457,6 +461,12 @@ pub enum RtCommand {
         on: bool,
         recording: u32,
     },
+    /// Starts or stops sending the master to the broadcast with this number:
+    /// `docs/behavior/broadcasting.md`.
+    Broadcast {
+        on: bool,
+        number: u32,
+    },
     /// Rec of the loop recorder: `docs/behavior/recording.md`, *Loop recorder*.
     LoopRecord,
     LoopPlay,
@@ -475,6 +485,11 @@ pub enum RtCommand {
     /// The share taken away on each pass of an overdub, 0 to 1.
     LoopDecay {
         decay: f32,
+    },
+    /// Copies the loop into a cell of a remix deck; the copy comes back through the queue of
+    /// what the processor no longer uses.
+    LoopCapture {
+        copy: Box<LoopCopy>,
     },
     /// What the deck plays: its track, the input routed to it
     /// (`docs/behavior/live-input.md`) or its grid of samples (`docs/behavior/remix-deck.md`).
@@ -498,6 +513,8 @@ pub enum RtCommand {
     RemixTrigger {
         deck: DeckId,
         at: CellId,
+        /// The cell waits for the boundary of the quantize; otherwise it starts at once.
+        quantized: bool,
     },
     RemixStop {
         deck: DeckId,
@@ -523,6 +540,36 @@ pub enum RtCommand {
         deck: DeckId,
         slot: usize,
         on: bool,
+    },
+    /// The filter of a slot, -1 to 1, off at 0.
+    RemixFilter {
+        deck: DeckId,
+        slot: usize,
+        position: f32,
+    },
+    /// The slot goes through the effects of its channel.
+    RemixFxSend {
+        deck: DeckId,
+        slot: usize,
+        on: bool,
+    },
+    /// The slot is heard in the headphones.
+    RemixCue {
+        deck: DeckId,
+        slot: usize,
+        on: bool,
+    },
+    /// The slot keeps the pitch of its cells whatever their speed.
+    RemixKeyLock {
+        deck: DeckId,
+        slot: usize,
+        on: bool,
+    },
+    /// The stretch key lock plays the cells of a slot through; the one before goes back.
+    RemixStretch {
+        deck: DeckId,
+        slot: usize,
+        stretch: Option<Stretcher>,
     },
     /// Beats of the boundary the cells start and stop on; `None` starts them at once.
     RemixQuantize {
@@ -737,6 +784,8 @@ pub struct Retired(
     pub Option<DeckTrack>,
     pub Option<Box<TrackMemory>>,
     pub Option<Box<Effect>>,
+    pub Option<Box<LoopCopy>>,
+    pub Option<Stretcher>,
 );
 
 /// What changed in a deck that the control side keeps a copy of: each part is there when it
@@ -766,6 +815,9 @@ pub struct ControlEnds {
     /// The reading end of the queue of the MIDI clock, until the application takes it for
     /// its sender.
     pub clock: Option<Consumer<ClockEvent>>,
+    /// The reading end of the queue of the broadcast, which goes to the worker of each
+    /// broadcast in turn.
+    pub broadcast: Option<Consumer<Recorded>>,
 }
 
 /// The ends of the queues the processor keeps.
@@ -774,6 +826,7 @@ struct Queues {
     retired: Producer<Retired>,
     reports: Producer<DeckReport>,
     recorded: Producer<Recorded>,
+    broadcast: Producer<Recorded>,
     input: Consumer<InputFrame>,
     clock: Producer<ClockEvent>,
 }
@@ -788,6 +841,8 @@ pub fn channel(rate: SampleRate) -> (ControlEnds, Consumer<Recorded>, Processor)
     let (outgoing_reports, reports) = RingBuffer::new(REPORT_CAPACITY);
     let (outgoing_recorded, recorded) =
         RingBuffer::new(rate.hz() as usize * RECORDER_QUEUE_SECONDS);
+    let (outgoing_broadcast, broadcast) =
+        RingBuffer::new(rate.hz() as usize * BROADCAST_QUEUE_SECONDS);
     let (input_feed, input) =
         RingBuffer::new((f64::from(rate.hz()) * input::INPUT_QUEUE_SECONDS) as usize);
     let (clock_out, clock) = RingBuffer::new(CLOCK_QUEUE);
@@ -799,6 +854,7 @@ pub fn channel(rate: SampleRate) -> (ControlEnds, Consumer<Recorded>, Processor)
             retired: outgoing,
             reports: outgoing_reports,
             recorded: outgoing_recorded,
+            broadcast: outgoing_broadcast,
             input,
             clock: clock_out,
         },
@@ -812,6 +868,7 @@ pub fn channel(rate: SampleRate) -> (ControlEnds, Consumer<Recorded>, Processor)
             shared,
             input: Some(InputFeed::new(input_feed)),
             clock: Some(clock),
+            broadcast: Some(broadcast),
         },
         recorded,
         processor,
