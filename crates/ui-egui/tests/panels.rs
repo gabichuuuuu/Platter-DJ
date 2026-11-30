@@ -1918,7 +1918,7 @@ fn the_header_indicators_keep_their_place_when_a_reading_gains_a_digit() {
         stream.load = load;
         let state = State {
             name: "header",
-            scene,
+            scene: Box::new(scene),
             ..state_named("main")
         };
         Stage::new(&state)
