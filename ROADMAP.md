@@ -80,6 +80,10 @@ until it is done and its result is written in the note or the decision it names:
   a message to its command, and whether a minimised window still carries out the messages
   (`docs/decisions/0024-midi-mappings.md`, `docs/decisions/0025-midi-ports.md`,
   `docs/decisions/0026-midi-in-the-application.md`).
+- **A HID controller.** Open one from the Controllers page, read its reports, learn its controls
+  and light its keys through a mapping, on Windows first; a device that cannot be written, one
+  unplugged while open, and how fast its lights follow
+  (`docs/decisions/0044-hid-devices.md`, `docs/decisions/0052-hid-lights.md`).
 - **An audio input and a MIDI clock.** A live deck and the auxiliary input fed by a real input
   device, on the same interface as the output and on another one, with the delay from input to
   output (`docs/decisions/0040-audio-input.md`); the MIDI clock sent to a device that follows
@@ -95,8 +99,9 @@ until it is done and its result is written in the note or the decision it names:
   switched while the music plays (`docs/decisions/0034-maximiser.md`); a set recorded by the mix
   recorder, played back, and a recording through a change of device
   (`docs/behavior/recording.md`); the cells of a remix deck with real samples, their start on the
-  beat and the change from one to another (`docs/behavior/remix-deck.md`). Until then the README
-  says nobody has listened to them.
+  beat and the change from one to another (`docs/behavior/remix-deck.md`); the sounds of the
+  pattern player, their ducking of a track and a change of kit or pattern while it plays
+  (`docs/behavior/pattern-player.md`). Until then the README says nobody has listened to them.
 - **An audio device with four outputs.** The beat tick and the metronome in the headphones
   against a real track (`docs/behavior/beatgrid.md`, `docs/behavior/sync.md`), and external
   mixer mode feeding a hardware mixer (`docs/behavior/external-mixer.md`).
@@ -140,21 +145,35 @@ Where it stands:
   followed (`docs/behavior/midi-clock.md`). Measured with synthesised signals only; the checks on
   real equipment are listed under M3.
 - **In progress.** The remix deck: four slots of sixteen cells, quantize, loop and one-shot, latch
-  and gate, reverse, punch and capture from a deck, with its grid on the screen in four pages
-  (`docs/behavior/remix-deck.md`, `docs/decisions/0042-remix-deck.md`, `RemixGrid` in
-  `docs/design/DESIGN.md`). Still to do: key lock, filter, effect send and cue per slot; saving a
-  set; capture from the loop recorder.
-- **Waiting for a decision of the maintainer.** The pattern sequencer and its own sounds, and the
-  auxiliary knob and the keys of the MIDI clock, which `docs/design/`
-  does not draw yet.
-- **HID controllers, in progress.** Mappings name the bits, bytes and words of the reports of a
+  and gate, reverse, punch and capture from a deck or the loop recorder, the filter, effect send
+  and cue of each slot, with its grid on the screen in four pages and a Remix Decks page of the
+  preferences, and sets saved in the library and loaded from it (`docs/behavior/remix-deck.md`,
+  `docs/decisions/0042-remix-deck.md`, `docs/decisions/0049-remix-sets.md`, `RemixGrid` in
+  `docs/design/DESIGN.md`), and key lock per slot with the pitch of a cell under it
+  (`docs/decisions/0050-remix-slot-key-lock.md`), and sets exported as a folder and imported back
+  (`docs/decisions/0051-remix-set-files.md`), the grid and the tempo of a cell moved from its
+  menu, and the samples of the sets listed under *Samples* in the browser. Still to do: colours
+  of the cells, which `docs/design/` does not give.
+- **Pattern player, done.** A mode of an effect unit with four kits of synthesised sounds, eight
+  patterns, sixteen steps for each voice, pitch, decay and ducking by the kick, in time with the
+  master clock (`docs/behavior/pattern-player.md`, `EffectUnit` in `docs/design/DESIGN.md`).
+  Its settings are kept in the settings file, stopped, and its panel and sounds wait for the
+  review of the maintainer.
+- **Waiting for a decision of the maintainer.** The auxiliary knob and the keys of the MIDI
+  clock, which `docs/design/` does not draw yet.
+- **HID controllers, done.** Mappings name the bits, bytes and words of the reports of a
   HID device, and Platter lists the HID devices and reads their reports on a thread of their own
-  (`docs/behavior/hid-controllers.md`, `docs/decisions/0044-hid-devices.md`). Still to do:
-  choosing a HID device in the controller manager, learn mode and output to the device.
+  (`docs/behavior/hid-controllers.md`, `docs/decisions/0044-hid-devices.md`); a controller of
+  the controller manager reads a HID device chosen as its input and learns its controls, and
+  lights its keys from the bits and bytes of the output reports its mapping declares
+  (`docs/decisions/0052-hid-lights.md`). Not tried with a real HID controller.
 - **Broadcasting, in progress.** The mix coded as Opus in Ogg at 48 kHz, resampled from the rate
-  of the device (`docs/behavior/broadcasting.md`, `docs/decisions/0046-broadcast-encoding.md`).
-  Still to do: the connection to the server, which the user starts, its settings and the
-  Broadcast key.
+  of the device, and sent to an Icecast server by the `broadcast.toggle` command, on a worker
+  thread of its own (`docs/behavior/broadcasting.md`, `docs/decisions/0046-broadcast-encoding.md`,
+  `docs/decisions/0047-broadcast-connection.md`), set and started on the Broadcasting page of
+  the preferences, whose password is held for the session only
+  (`docs/decisions/0048-broadcast-password.md`). Still to do: a Broadcast key in the header,
+  whose place waits for a decision of the maintainer, as do a proxy and TLS.
 
 ### After M5
 

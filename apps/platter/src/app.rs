@@ -22,7 +22,9 @@ use platter_engine::{
     Command, DeckKind, Engine, EngineError, Event, FxUnit, InputFeed, InputTarget, PlatterAnalyser,
     Processor, Recall, RecordingNames, StemRecall, TempoRange,
 };
-use platter_library::{Library, LibraryError, SqliteLibrary, Timestamp, back_up};
+use platter_library::{
+    Library, LibraryError, RemixSet, RemixSetId, SqliteLibrary, Timestamp, back_up,
+};
 use platter_mcp::json::Value as McpValue;
 use platter_mcp::{Host, Server};
 use platter_ui_egui::collection::Collection;
@@ -32,9 +34,9 @@ use platter_ui_egui::i18n::Language;
 use platter_ui_egui::keymap::{DEFAULT_KEYMAP, Keymap};
 use platter_ui_egui::layout::{Layouts, Row as LayoutRow, Zone};
 use platter_ui_egui::model::{
-    AnalysisStatus, AudioProblem, AudioState, AudioView, ControllerManager, ControllerRow,
-    DeckNotice, DeviceView, InputState, MidiView, OutputKind, SettingsView, Shown, StreamView,
-    View,
+    AnalysisStatus, AudioProblem, AudioState, AudioView, BroadcastView, ControllerManager,
+    ControllerRow, DeckNotice, DeviceView, InputState, MidiView, OutputKind, SettingsView, Shown,
+    StreamView, View,
 };
 use platter_ui_egui::played::{MAX_PLAYTIME, MIN_PLAYTIME, PlayClock};
 use platter_ui_egui::shell::{DESIGN_WIDTH, Shell};
@@ -46,7 +48,7 @@ use crate::config::{
     MAX_CONTROLLERS, MAX_MUSIC_FOLDERS, SETTINGS_FILE, Settings, TEMPO_RANGE_PERCENTS,
 };
 use crate::keeping::{Keeping, SETTLE};
-use crate::manager::Document;
+use crate::manager::{Document, Learned};
 use crate::midi;
 use crate::starting::{Next, Starting};
 
@@ -198,6 +200,9 @@ pub struct PlatterApp {
     folder: Option<PathBuf>,
     /// Where the mix recorder writes when the user has chosen no folder.
     default_recordings: Option<PathBuf>,
+    /// The password of the broadcast, for this session only: it is never written
+    /// (`docs/decisions/0048-broadcast-password.md`).
+    broadcast_password: platter_engine::Password,
     logger: Option<Logger>,
     settings: Settings,
     keymap: Keymap,
@@ -244,6 +249,8 @@ pub struct PlatterApp {
     manager: Manager,
     /// The MIDI inputs of the system, as the last look found them.
     midi_inputs: Vec<String>,
+    /// The HID devices of the system, as the last look found them.
+    hid_devices: Vec<platter_device_io::HidDevice>,
     /// The mapping files in the folder the explorer shows, which the page offers to import.
     importable: Vec<PathBuf>,
     /// The context of the window, which the MIDI inputs wake.
@@ -261,6 +268,8 @@ pub struct PlatterApp {
     keeping: Keeping,
     /// The music folder the Library page shows.
     music_folder: Option<usize>,
+    /// The set each deck saved or loaded last, by name, and its auto-save.
+    remix_sets: crate::remix_sets::DeckSets,
     /// What the library still does at start; `None` once it is done.
     starting: Option<Starting>,
     /// What the window shares with the analysis of the collection in the background.
@@ -332,6 +341,11 @@ impl PlatterApp {
         if let Some(recall) = stem_recall {
             engine.set_stem_recall(recall);
         }
+        engine.set_samples_folder(
+            folder
+                .as_ref()
+                .map(|folder| folder.join(config::SAMPLES_FOLDER)),
+        );
         let home = config::home_dir();
         let default_recordings = config::recordings_folder(home.as_deref(), folder.as_deref());
         let recordings = settings
@@ -348,6 +362,11 @@ impl PlatterApp {
         engine.set_recording_split(u64::from(settings.recording_split) * MIB);
         // A fresh queue has room for it, and the settings keep the decay in range.
         let _ = engine.set_loop_decay(f64::from(settings.loop_decay) / 100.0);
+        // The settings keep the bitrate among those offered, so this is not refused.
+        let _ = engine.set_broadcast(broadcast_settings(
+            &settings.broadcast,
+            &platter_engine::Password::default(),
+        ));
         // Without its workers, key lock runs on the audio thread as it always could.
         let _ = engine.set_key_lock_threads(settings.key_lock_threads);
         let settings_min_playtime = settings.min_playtime;
@@ -355,6 +374,7 @@ impl PlatterApp {
         let mut app = Self {
             folder,
             default_recordings,
+            broadcast_password: platter_engine::Password::default(),
             logger,
             settings,
             keymap: Keymap::defaults(),
@@ -386,6 +406,7 @@ impl PlatterApp {
             controllers: Vec::new(),
             manager: Manager::default(),
             midi_inputs: Vec::new(),
+            hid_devices: Vec::new(),
             importable: Vec::new(),
             context: context.clone(),
             last_midi: None,
@@ -396,6 +417,7 @@ impl PlatterApp {
             background,
             background_reports,
             music_folder: None,
+            remix_sets: Default::default(),
             starting: None,
             backup_failure,
         };
@@ -509,6 +531,69 @@ impl PlatterApp {
         }
     }
 
+    /// Hands the settings of the Broadcasting page to the engine and keeps them, except the
+    /// password, in the settings file.
+    fn apply_broadcast(&mut self) {
+        let settings = broadcast_settings(&self.settings.broadcast, &self.broadcast_password);
+        if let Err(error) = self.engine.set_broadcast(settings) {
+            self.log(Level::Warning, &format!("broadcast: {error}"));
+        }
+    }
+
+    fn change_broadcast(&mut self, change: impl FnOnce(&mut config::BroadcastPrefs)) {
+        change(&mut self.settings.broadcast);
+        self.apply_broadcast();
+        self.save_settings();
+    }
+
+    /// A command of the Broadcasting page: `docs/behavior/broadcasting.md`.
+    fn broadcast_command(&mut self, command: AppCommand) {
+        match command {
+            AppCommand::BroadcastHostSet { host } => {
+                self.change_broadcast(|prefs| prefs.host = config::broadcast_text(&host));
+            }
+            AppCommand::BroadcastPortSet { port } => {
+                if port > 0 {
+                    self.change_broadcast(|prefs| prefs.port = port);
+                }
+            }
+            AppCommand::BroadcastMountSet { mount } => {
+                self.change_broadcast(|prefs| prefs.mount = config::broadcast_text(&mount));
+            }
+            AppCommand::BroadcastUserSet { user } => {
+                self.change_broadcast(|prefs| prefs.user = config::broadcast_text(&user));
+            }
+            AppCommand::BroadcastPasswordSet { password } => {
+                // Held, never written: the settings file does not change.
+                self.broadcast_password = password;
+                self.apply_broadcast();
+            }
+            AppCommand::BroadcastBitrateSet { kbps } => {
+                if platter_engine::BITRATES.contains(&kbps) {
+                    self.change_broadcast(|prefs| prefs.kbps = kbps);
+                }
+            }
+            AppCommand::BroadcastNameSet { name } => {
+                self.change_broadcast(|prefs| prefs.name = config::broadcast_text(&name));
+            }
+            AppCommand::BroadcastDescriptionSet { description } => {
+                self.change_broadcast(|prefs| {
+                    prefs.description = config::broadcast_text(&description);
+                });
+            }
+            AppCommand::BroadcastGenreSet { genre } => {
+                self.change_broadcast(|prefs| prefs.genre = config::broadcast_text(&genre));
+            }
+            AppCommand::BroadcastUrlSet { url } => {
+                self.change_broadcast(|prefs| prefs.url = config::broadcast_text(&url));
+            }
+            AppCommand::BroadcastPublicToggle => {
+                self.change_broadcast(|prefs| prefs.public = !prefs.public);
+            }
+            _ => {}
+        }
+    }
+
     fn apply_loop_decay(&mut self) {
         let decay = f64::from(self.settings.loop_decay) / 100.0;
         if let Err(error) = self.engine.set_loop_decay(decay) {
@@ -594,17 +679,20 @@ impl PlatterApp {
                 }
             };
             let context = self.context.clone();
-            match midi::Controller::open(&entry.input, mapping, move || context.request_repaint()) {
-                Ok(controller) => {
+            match midi::Controller::open(entry, mapping, move || context.request_repaint()) {
+                Ok(mut controller) => {
                     self.log(
                         Level::Info,
                         &format!("MIDI input `{}` opened", controller.name()),
                     );
+                    if let Some(error) = controller.lights_refused() {
+                        self.log(Level::Warning, &format!("{error}: its lights stay off"));
+                    }
                     self.controllers.push((index, controller));
                     self.manager.problems.push(None);
                 }
                 Err(error) => {
-                    self.log(Level::Warning, &format!("MIDI: {error}"));
+                    self.log(Level::Warning, &error.to_string());
                     self.manager.problems.push(Some(error.to_string()));
                 }
             }
@@ -636,10 +724,12 @@ impl PlatterApp {
         }
     }
 
-    /// Looks for the MIDI inputs of the system and the mapping files of the folder the
-    /// explorer shows, for the Controllers page.
+    /// Looks for the MIDI inputs and the HID devices of the system and the mapping files of
+    /// the folder the explorer shows, for the Controllers page.
     fn scan_midi(&mut self) {
         self.midi_inputs = platter_device_io::inputs().unwrap_or_default();
+        self.hid_devices = platter_device_io::hid_devices().unwrap_or_default();
+        self.hid_devices.truncate(midi::MAX_HID_DEVICES);
         self.importable = self
             .browser
             .current()
@@ -741,7 +831,11 @@ impl PlatterApp {
                     self.log(Level::Warning, &format!("MIDI mapping: {error}"));
                     return;
                 }
-                self.settings.midi.push(Controller { input, mapping });
+                self.settings.midi.push(Controller {
+                    input,
+                    mapping,
+                    hid: None,
+                });
                 self.save_settings();
                 self.manager.selected = Some(self.settings.midi.len() - 1);
                 self.manager.binding = None;
@@ -767,6 +861,18 @@ impl PlatterApp {
             AppCommand::MidiInputSet { index, input } => {
                 if let Some(entry) = self.settings.midi.get_mut(index) {
                     entry.input = input;
+                    entry.hid = None;
+                    self.save_settings();
+                    self.open_controllers();
+                }
+            }
+            AppCommand::MidiHidSet { index, device } => {
+                let Some(device) = self.hid_devices.get(device).cloned() else {
+                    return;
+                };
+                if let Some(entry) = self.settings.midi.get_mut(index) {
+                    entry.input = device.name.clone();
+                    entry.hid = Some(device);
                     self.save_settings();
                     self.open_controllers();
                 }
@@ -891,7 +997,10 @@ impl PlatterApp {
                 .iter()
                 .enumerate()
                 .map(|(index, entry)| ControllerRow {
-                    input: entry.input.clone(),
+                    input: entry
+                        .hid
+                        .as_ref()
+                        .map_or_else(|| entry.input.clone(), midi::hid_label),
                     mapping: entry
                         .mapping
                         .file_name()
@@ -907,11 +1016,32 @@ impl PlatterApp {
                 })
                 .collect(),
             inputs: self.midi_inputs.clone(),
+            hid_devices: self.hid_devices.iter().map(midi::hid_label).collect(),
             selected: self.manager.selected,
             binding: self.manager.binding,
             learning: self.manager.learning,
             target: self.manager.target,
             importable: self.importable.clone(),
+        }
+    }
+
+    /// Sends the lights of the HID controllers that changed since the last frame.
+    fn show_lights(&mut self) {
+        if !self.controllers.iter().any(|(_, c)| c.has_lights()) {
+            return;
+        }
+        let snapshot = self.engine.snapshot();
+        let mut failed = Vec::new();
+        for (_, controller) in &mut self.controllers {
+            if controller.show(|source| midi::lit(&snapshot, source)) {
+                failed.push(controller.name().to_owned());
+            }
+        }
+        for name in failed {
+            self.log(
+                Level::Warning,
+                &format!("HID `{name}`: its lights cannot be written; they stay as they were"),
+            );
         }
     }
 
@@ -924,18 +1054,22 @@ impl PlatterApp {
             if self.manager.learning && self.manager.selected == Some(*index) {
                 // While Learn is on, the messages of the controller name controls instead
                 // of acting.
-                if let Some(midi) = controller.take_learned() {
+                if let Some(learned) = controller.take_learned() {
                     self.last_midi = Some(Instant::now());
                     let binding = self.manager.binding;
                     if let (Some(document), Some(binding)) =
                         (self.manager.documents.get_mut(*index), binding)
-                        && document.learn(binding, &midi)
+                        && match learned {
+                            Learned::Midi(midi) => document.learn(binding, &midi),
+                            Learned::Hid(change) => document.learn_hid(binding, change),
+                        }
                     {
                         self.manager.pending_write = true;
                     }
                 }
                 continue;
             }
+            controller.end_learning();
             let (actions, taken, left) = controller.take();
             more |= left;
             if taken > 0 {
@@ -971,6 +1105,7 @@ impl PlatterApp {
             }
         }
         self.controllers = controllers;
+        self.show_lights();
         if std::mem::take(&mut self.manager.pending_write) {
             self.write_mapping();
         }
@@ -1367,6 +1502,16 @@ impl PlatterApp {
                 Command::GlobalFadeMarkersToggle,
             ),
             (
+                self.engine.snapshot().remix_one_shot_unquantized,
+                settings.remix_one_shot_unquantized,
+                Command::RemixOneShotQuantizeToggle,
+            ),
+            (
+                self.engine.snapshot().remix_autogain,
+                settings.remix_autogain,
+                Command::RemixAutogainToggle,
+            ),
+            (
                 mixer.maximiser.on,
                 settings.maximiser.on,
                 Command::MasterLimiterToggle,
@@ -1386,7 +1531,7 @@ impl PlatterApp {
         }
     }
 
-    /// Keeps the settings of the Decks and Mixer pages as the engine has them, whatever
+    /// Keeps the settings of the Decks, Remix Decks and Mixer pages as the engine has them, whatever
     /// changed them: the page, a shortcut or a controller.
     fn keep_mixer_settings(&mut self) {
         let snapshot = self.engine.snapshot();
@@ -1404,6 +1549,8 @@ impl PlatterApp {
             maximiser: mixer.maximiser,
             load_marker: snapshot.load_marker,
             fade_markers: snapshot.fade_markers,
+            remix_one_shot_unquantized: snapshot.remix_one_shot_unquantized,
+            remix_autogain: snapshot.remix_autogain,
             ..self.settings.clone()
         };
         if kept != self.settings {
@@ -1454,6 +1601,13 @@ impl PlatterApp {
     }
 
     fn run_engine(&mut self, command: Command) -> Result<(), EngineError> {
+        // A deck that stops being a remix deck has no set left to save: auto-save would keep
+        // what the deck holds next over the set.
+        if let Command::DeckTypeSet { deck, kind } = &command
+            && *kind != DeckKind::Remix
+        {
+            self.remix_sets.left(*deck);
+        }
         match &command {
             // The rules of loading of the Decks page: a playing deck takes no track.
             Command::DeckLoad { deck, path }
@@ -1495,6 +1649,8 @@ impl PlatterApp {
                 | Command::GlobalSyncModeSet { .. }
                 | Command::GlobalLoadMarkerToggle
                 | Command::GlobalFadeMarkersToggle
+                | Command::RemixOneShotQuantizeToggle
+                | Command::RemixAutogainToggle
                 | Command::MasterLimiterToggle
                 | Command::MasterMaximiserDriveSet { .. }
                 | Command::MasterMaximiserCeilingSet { .. }
@@ -1510,18 +1666,7 @@ impl PlatterApp {
             command,
             Command::ClockMidiSendToggle | Command::ClockSourceSet { .. }
         );
-        let id = command.id();
-        let effect = id.starts_with("fx.")
-            || id.starts_with("mixer.fx_assign")
-            || id.starts_with("mixer.effect");
-        // A knob is saved at exit rather than at every step of a drag.
-        let continuous = matches!(
-            id,
-            "fx.unit.dry_wet.set"
-                | "fx.slot.amount.set"
-                | "fx.single.knob.set"
-                | "mixer.effect.set"
-        );
+        let effect = crate::effects_config::saved_at_once(command.id());
         self.engine.dispatch(command)?;
         if mixer_setting {
             self.keep_mixer_settings();
@@ -1539,9 +1684,9 @@ impl PlatterApp {
                 self.save_settings();
             }
         }
-        if effect {
+        if let Some(at_once) = effect {
             self.settings.effects = crate::effects_config::kept(&self.engine.snapshot().effects);
-            if !continuous {
+            if at_once {
                 self.save_settings();
             }
         }
@@ -1560,6 +1705,8 @@ impl PlatterApp {
             self.save_settings();
         }
         match command {
+            AppCommand::RemixSetSave { deck, ref name } => self.save_remix_set(deck, name),
+            AppCommand::RemixSetDelete { set } => self.forget_remix_set(set),
             AppCommand::BrowserStemsGenerate => {
                 if let Some((track, path, name)) = self.browser.selected_collection_track()
                     && let Err(why) = self.separation.start(track, path, name)
@@ -1624,6 +1771,7 @@ impl PlatterApp {
             | AppCommand::MidiControllerRemove { .. }
             | AppCommand::MidiControllerSelect { .. }
             | AppCommand::MidiInputSet { .. }
+            | AppCommand::MidiHidSet { .. }
             | AppCommand::MidiMappingImport { .. }
             | AppCommand::MidiMappingExport { .. }
             | AppCommand::MidiBindingSelect { .. }
@@ -1759,6 +1907,17 @@ impl PlatterApp {
                 self.apply_loop_decay();
                 self.save_settings();
             }
+            command @ (AppCommand::BroadcastHostSet { .. }
+            | AppCommand::BroadcastPortSet { .. }
+            | AppCommand::BroadcastMountSet { .. }
+            | AppCommand::BroadcastUserSet { .. }
+            | AppCommand::BroadcastPasswordSet { .. }
+            | AppCommand::BroadcastBitrateSet { .. }
+            | AppCommand::BroadcastNameSet { .. }
+            | AppCommand::BroadcastDescriptionSet { .. }
+            | AppCommand::BroadcastGenreSet { .. }
+            | AppCommand::BroadcastUrlSet { .. }
+            | AppCommand::BroadcastPublicToggle) => self.broadcast_command(command),
             AppCommand::MusicFolderAdd { path } => {
                 if !path.as_os_str().is_empty()
                     && !self.settings.music_folders.contains(&path)
@@ -1779,6 +1938,10 @@ impl PlatterApp {
             AppCommand::MusicFolderSelect { index } => self.music_folder = Some(index),
             AppCommand::ImportAtStartToggle => {
                 self.settings.import_at_start = !self.settings.import_at_start;
+                self.save_settings();
+            }
+            AppCommand::RemixSetAutoSaveToggle => {
+                self.settings.remix_auto_save = !self.settings.remix_auto_save;
                 self.save_settings();
             }
             AppCommand::CheckAtStartToggle => {
@@ -1883,6 +2046,8 @@ impl PlatterApp {
         self.dispatch(Command::MixerCrossfaderCurveSet { curve }.into());
         self.apply_mixer_settings();
         self.apply_recorder();
+        self.broadcast_password = platter_engine::Password::default();
+        self.apply_broadcast();
         self.close_clock();
         self.open_clock_input();
         self.reopen_audio();
@@ -1964,8 +2129,79 @@ impl PlatterApp {
         }
     }
 
+    /// Keeps the cells of `deck` that have a file as the remix set `name`:
+    /// `docs/behavior/remix-deck.md`, *Remix sets*.
+    fn save_remix_set(&mut self, deck: DeckId, name: &str) {
+        let kept = crate::remix_sets::kept_cells(&self.engine.snapshot().decks[deck.index()].remix);
+        if kept.without_file > 0 {
+            self.log(
+                Level::Warning,
+                &format!(
+                    "remix set {name}: {} captured samples have no file and are left out",
+                    kept.without_file
+                ),
+            );
+        }
+        if kept.loading > 0 {
+            self.log(
+                Level::Warning,
+                &format!(
+                    "remix set {name}: {} cells still loading are left out",
+                    kept.loading
+                ),
+            );
+        }
+        self.remix_sets.saved(deck, name, kept.cells.clone());
+        self.browser.save_remix_set(name.to_owned(), kept.cells);
+    }
+
+    /// Loads a remix set read from the library into `deck`.
+    fn load_remix_set(&mut self, deck: DeckId, set: &RemixSet) {
+        for command in crate::remix_sets::load_commands(deck, set) {
+            self.dispatch(Action::Engine(command));
+        }
+        self.remix_sets.loaded(deck, &set.name);
+    }
+
+    /// The decks that saved or loaded the set `set` forget it, so auto-save does not bring a
+    /// deleted set back.
+    fn forget_remix_set(&mut self, set: RemixSetId) {
+        if let Some(row) = self
+            .browser
+            .view()
+            .collection
+            .and_then(|collection| collection.remix_sets.into_iter().find(|row| row.id == set))
+        {
+            self.remix_sets.deleted(&row.name);
+        }
+    }
+
+    /// Saves again the set of each remix deck whose cells changed, while the preference asks
+    /// for it; `closing` saves what has not settled yet too.
+    fn auto_save_remix_sets(&mut self, closing: bool) {
+        if !self.settings.remix_auto_save {
+            return;
+        }
+        let now = Instant::now();
+        let snapshot = self.engine.snapshot();
+        for deck in DeckId::ALL {
+            let state = &snapshot.decks[deck.index()];
+            if state.controls.kind != DeckKind::Remix {
+                continue;
+            }
+            let kept = crate::remix_sets::kept_cells(&state.remix);
+            if let Some((name, cells)) = self.remix_sets.due(deck, &kept, now, closing) {
+                self.browser.save_remix_set(name, cells);
+            }
+        }
+    }
+
     /// Takes in what happened in the background since the last frame.
     fn poll(&mut self) {
+        if let Some((deck, set)) = self.browser.take_loaded_set() {
+            self.load_remix_set(deck, &set);
+        }
+        self.auto_save_remix_sets(false);
         for why in self.browser.take_unwritten() {
             self.log(Level::Warning, &format!("cannot write the tags of {why}"));
         }
@@ -2051,6 +2287,9 @@ impl PlatterApp {
                 }
                 event @ (Event::Recorded { .. } | Event::RecordingFailed { .. }) => {
                     self.log_recording(&event);
+                }
+                Event::BroadcastFailed { message } => {
+                    self.log(Level::Warning, &format!("broadcast: {message}"));
                 }
             }
         }
@@ -2239,9 +2478,23 @@ impl PlatterApp {
             music_folders: self.settings.music_folders.clone(),
             music_folder: self.music_folder,
             import_at_start: self.settings.import_at_start,
+            remix_auto_save: self.settings.remix_auto_save,
             check_at_start: self.settings.check_at_start,
             controllers: self.manager_view(),
             tag_writing: self.settings.tag_writing,
+            broadcast: BroadcastView {
+                host: self.settings.broadcast.host.clone(),
+                port: self.settings.broadcast.port,
+                mount: self.settings.broadcast.mount.clone(),
+                user: self.settings.broadcast.user.clone(),
+                password_set: self.broadcast_password != platter_engine::Password::default(),
+                kbps: self.settings.broadcast.kbps,
+                name: self.settings.broadcast.name.clone(),
+                description: self.settings.broadcast.description.clone(),
+                genre: self.settings.broadcast.genre.clone(),
+                url: self.settings.broadcast.url.clone(),
+                public: self.settings.broadcast.public,
+            },
         }
     }
 }
@@ -2281,6 +2534,7 @@ impl eframe::App for PlatterApp {
         self.background.stop.store(true, Ordering::Relaxed);
         // The knobs of the effects are saved here, not at every step of a drag.
         self.save_settings();
+        self.auto_save_remix_sets(true);
         for (path, kept) in self.keeping.flush() {
             self.browser.keep(path, kept);
         }
@@ -2358,5 +2612,29 @@ impl eframe::App for PlatterApp {
         } else {
             ctx.request_repaint_after(IDLE_REPAINT);
         }
+    }
+}
+
+/// What the engine takes for the broadcast: the settings of the page and the password.
+fn broadcast_settings(
+    prefs: &config::BroadcastPrefs,
+    password: &platter_engine::Password,
+) -> platter_engine::BroadcastSettings {
+    platter_engine::BroadcastSettings {
+        server: platter_engine::Server {
+            host: prefs.host.clone(),
+            port: prefs.port,
+            mount: prefs.mount.clone(),
+            user: prefs.user.clone(),
+            password: password.clone(),
+            info: platter_engine::StreamInfo {
+                name: prefs.name.clone(),
+                description: prefs.description.clone(),
+                genre: prefs.genre.clone(),
+                url: prefs.url.clone(),
+                public: prefs.public,
+            },
+        },
+        kbps: prefs.kbps,
     }
 }

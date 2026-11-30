@@ -6,7 +6,8 @@
 #![allow(clippy::unwrap_used)]
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
-use platter_library::NodeId;
+use platter_core::DeckId;
+use platter_library::{NodeId, RemixSetId};
 use platter_ui_egui::collection::TagWriting;
 use platter_ui_egui::command::{
     Action, AppCommand, BrowserNode, DetailField, DetailFields, DetailsThen,
@@ -1227,4 +1228,143 @@ fn covers_are_drawn_in_the_rows_and_in_the_header_of_a_deck() {
     let first = stage.scene.browser.rows[0].path.clone();
     stage.scene.browser.covers.insert(first, cover(99));
     stage.frame(Vec::new());
+}
+
+/// `docs/behavior/remix-deck.md`, *Remix sets*.
+#[test]
+fn a_remix_set_of_the_tree_loads_into_a_deck_and_is_deleted_after_a_question() {
+    let mut stage = Stage::new(sample::remix_deck());
+    // Scrolled past *History* and its earlier sessions.
+    stage.shell.state.browser.tree_scroll = 8.0 * 27.0;
+    stage.frame(Vec::new());
+    // *Warm-up tools*, the first set, is the row under *Remix sets*.
+    let heading = stage
+        .shell
+        .controls()
+        .iter()
+        .find(|control| {
+            control.command == "browser.remix_sets.toggle" && control.kind == ControlKind::Keys
+        })
+        .unwrap()
+        .rect
+        .center();
+    let row = heading + egui::vec2(0.0, 27.0);
+    // The header of the remix deck offers the sets too.
+    let before = stage.controls("remix.set.load").len();
+    let opened = stage.click(row, PointerButton::Secondary);
+    assert!(app(&opened).is_empty(), "{opened:?}");
+    assert!(stage.menu_open());
+    // One item for each deck of the layout, then the export and the delete.
+    let loads = stage.controls("remix.set.load")[before..].to_vec();
+    assert_eq!(loads.len(), 4);
+    assert_eq!(
+        app(&stage.click(loads[2], PointerButton::Primary)),
+        [AppCommand::RemixSetLoad {
+            deck: DeckId::C,
+            set: RemixSetId::new(1),
+        }]
+    );
+
+    // Then the export into the folder the explorer shows.
+    stage.click(row, PointerButton::Secondary);
+    let export = stage.control("remix.set.export").unwrap();
+    assert_eq!(
+        app(&stage.click(export, PointerButton::Primary)),
+        [AppCommand::RemixSetExport {
+            set: RemixSetId::new(1),
+            path: std::path::PathBuf::from("Home/Music/Sets"),
+        }]
+    );
+
+    stage.click(row, PointerButton::Secondary);
+    for _ in 0..5 {
+        stage.key(Key::ArrowDown, Modifiers::NONE);
+    }
+    let asked = stage.key(Key::Enter, Modifiers::NONE);
+    assert!(app(&asked).is_empty(), "{asked:?}");
+    assert!(stage.menu_open());
+    let delete = stage.control("remix.set.delete").unwrap();
+    assert_eq!(
+        app(&stage.click(delete, PointerButton::Primary)),
+        [AppCommand::RemixSetDelete {
+            set: RemixSetId::new(1)
+        }]
+    );
+}
+
+/// `docs/behavior/remix-deck.md`, *Remix sets*: the heading takes the focus, so the sets can be
+/// shown and hidden without the pointer.
+#[test]
+fn the_heading_of_the_remix_sets_turns_them_with_a_press_or_the_arrows() {
+    let mut stage = Stage::new(sample::remix_deck());
+    stage.shell.state.browser.tree_scroll = 8.0 * 27.0;
+    stage.frame(Vec::new());
+    let heading = stage
+        .shell
+        .controls()
+        .iter()
+        .find(|control| {
+            control.command == "browser.remix_sets.toggle" && control.kind == ControlKind::Keys
+        })
+        .unwrap()
+        .rect
+        .center();
+    assert_eq!(
+        app(&stage.click(heading, PointerButton::Primary)),
+        [AppCommand::BrowserRemixSetsToggle]
+    );
+    // The scene keeps the sets shown: the left arrow on the focused heading hides them.
+    assert_eq!(
+        app(&stage.key(Key::ArrowLeft, Modifiers::NONE)),
+        [AppCommand::BrowserRemixSetsToggle]
+    );
+}
+
+/// `docs/behavior/remix-deck.md`, *Remix sets*: a set dragged from the tree onto a deck loads
+/// into it, whatever the deck is.
+#[test]
+fn a_remix_set_dragged_onto_a_deck_loads_into_it() {
+    let mut stage = Stage::new(sample::remix_deck());
+    stage.shell.state.browser.tree_scroll = 8.0 * 27.0;
+    stage.frame(Vec::new());
+    let heading = stage
+        .shell
+        .controls()
+        .iter()
+        .find(|control| {
+            control.command == "browser.remix_sets.toggle" && control.kind == ControlKind::Keys
+        })
+        .unwrap()
+        .rect
+        .center();
+    let from = heading + egui::vec2(0.0, 27.0);
+    // The play key of a track deck of the layout, and a cell of the remix deck.
+    let targets = [
+        (stage.controls("deck.play_pause")[0], DeckId::A),
+        (stage.controls("remix.cell.trigger")[0], DeckId::D),
+    ];
+    for (to, deck) in targets {
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        stage.frame(vec![Event::PointerMoved(from), button(from, true)]);
+        let mut actions = Vec::new();
+        for step in 1..=8 {
+            let at = from + (to - from) * (step as f32 / 8.0);
+            actions.extend(stage.frame(vec![Event::PointerMoved(at)]));
+        }
+        actions.extend(stage.frame(vec![button(to, false)]));
+        actions.extend(stage.frame(Vec::new()));
+        assert!(
+            app(&actions).iter().any(|command| *command
+                == AppCommand::RemixSetLoad {
+                    deck,
+                    set: RemixSetId::new(1)
+                }),
+            "{actions:?}"
+        );
+    }
 }

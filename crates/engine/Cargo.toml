@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 audio_thread_priority.workspace = true
 platter-analysis = { path = "../analysis" }
+platter-broadcast = { path = "../broadcast" }
 platter-core = { path = "../core" }
 platter-decode = { path = "../decode" }
 platter-dsp = { path = "../dsp" }

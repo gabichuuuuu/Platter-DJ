@@ -169,6 +169,10 @@ pub struct Shared {
     /// recorder had no room for.
     pub recorded_frames: Count,
     pub recorder_dropped: Count,
+    /// Frames of the master since the broadcast started, and those of them the queue of the
+    /// broadcast had no room for.
+    pub broadcast_frames: Count,
+    pub broadcast_dropped: Count,
     /// The loop recorder: what it does, as a [`super::LoopPhase`] code, how far into the
     /// loop it is, from zero to one, the length of the loop and the bars of the size at the
     /// tempo of the clock.
@@ -207,6 +211,8 @@ impl Default for Shared {
             preview_position: AtomicF64::default(),
             recorded_frames: Count::default(),
             recorder_dropped: Count::default(),
+            broadcast_frames: Count::default(),
+            broadcast_dropped: Count::default(),
             loop_phase: Count::default(),
             loop_progress: AtomicF32::default(),
             loop_seconds: AtomicF64::default(),

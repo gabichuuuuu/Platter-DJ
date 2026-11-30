@@ -59,6 +59,9 @@ pub struct UnitControls {
     pub single: Option<EffectKind>,
     /// The controls kept by *Save snapshot*, per effect in the order of [`EffectKind::ALL`].
     pub snapshots: [Option<Controls>; EffectKind::ALL.len()],
+    /// The pattern last loaded into the pattern player, from 0; its steps may have been
+    /// edited since.
+    pub pattern: usize,
 }
 
 impl Default for UnitControls {
@@ -69,6 +72,7 @@ impl Default for UnitControls {
             slots: [None; SLOTS],
             single: None,
             snapshots: [None; EffectKind::ALL.len()],
+            pattern: 0,
         }
     }
 }

@@ -8,16 +8,18 @@ mod common;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::{RATE, Rig, rate};
 use platter_core::{Bpm, DeckId, SampleRate};
 use platter_engine::command::{Args, Value};
 use platter_engine::{
-    AnalysedTempo, Analyser, CellId, CellMode, Command, DeckKind, Engine, Event, TrackAnalysis,
+    AnalysedTempo, Analyser, CellId, CellMode, CellRestore, Command, DeckKind, EffectKind, Engine,
+    Event, FxUnit, TrackAnalysis,
 };
 use platter_testkit::files::wav_pcm16;
 use platter_testkit::measure::sine_fit;
-use platter_testkit::signal::{stereo, to_i16};
+use platter_testkit::signal::{channel, stereo, to_i16};
 
 const A: DeckId = DeckId::A;
 /// Frames of one beat of the clock, which starts at 120 BPM.
@@ -178,6 +180,66 @@ fn without_quantize_a_cell_starts_at_once() {
     trigger(&mut rig, cell(0, 0));
     let after = rig.run(0.1);
     assert!(onset(&after, 0.1).unwrap() < 8);
+}
+
+#[test]
+fn with_the_preference_a_one_shot_ignores_the_quantize_and_a_loop_does_not() {
+    let mut rig = remix_rig();
+    load(
+        &mut rig,
+        cell(0, 0),
+        sample_file("shot-at-once", &click(0.25)),
+    );
+    load(
+        &mut rig,
+        cell(1, 0),
+        sample_file("loop-waits", &click(0.25)),
+    );
+    rig.send(Command::RemixCellModeSet {
+        deck: A,
+        at: cell(0, 0),
+        mode: CellMode::OneShot,
+    });
+    rig.send(Command::RemixOneShotQuantizeToggle);
+    assert!(rig.engine.snapshot().remix_one_shot_unquantized);
+    rig.run(0.1);
+    trigger(&mut rig, cell(0, 0));
+    assert!(onset(&rig.run(0.1), 0.1).unwrap() < 8);
+    rig.run(0.5);
+    trigger(&mut rig, cell(1, 0));
+    rig.run(0.01);
+    assert_eq!(rig.engine.snapshot().decks[0].remix.waiting[1], Some(0));
+}
+
+/// Finds a loudness of -16 LUFS in every track: autogain gives it 6 dB.
+struct Quiet;
+
+impl Analyser for Quiet {
+    fn analyse(&self, _: &[f32], _: SampleRate) -> TrackAnalysis {
+        TrackAnalysis {
+            tempo: None,
+            key: None,
+            loudness: Some(-16.0),
+        }
+    }
+}
+
+#[test]
+fn with_the_preference_a_loaded_sample_gets_the_gain_of_autogain() {
+    let (engine, processor) = Engine::with_analyser(rate(), Arc::new(Quiet));
+    let mut rig = Rig { engine, processor };
+    load(
+        &mut rig,
+        cell(0, 0),
+        sample_file("plain-gain", &click(0.25)),
+    );
+    rig.send(Command::RemixAutogainToggle);
+    assert!(rig.engine.snapshot().remix_autogain);
+    load(&mut rig, cell(0, 1), sample_file("autogain", &click(0.25)));
+    let cells = &rig.engine.snapshot().decks[0].remix.cells[0];
+    assert_eq!(cells[0].as_ref().unwrap().gain_db, 0.0);
+    let gain = cells[1].as_ref().unwrap().gain_db;
+    assert!((gain - 6.0).abs() < 1e-9, "{gain}");
 }
 
 #[test]
@@ -829,13 +891,225 @@ fn a_sample_longer_than_a_minute_is_refused() {
 }
 
 #[test]
+fn a_cell_of_a_set_is_loaded_with_the_settings_the_set_kept() {
+    let mut rig = remix_rig();
+    let path = sample_file("restore", &sine(440.0, 0.5));
+    let at = cell(2, 5);
+    let restore = CellRestore {
+        mode: CellMode::OneShot,
+        bpm: Some(Bpm::new(90.0).unwrap()),
+        gain_db: -6.0,
+        gate: true,
+        reverse: true,
+        pitch: -5.0,
+        grid_ms: -40.0,
+    };
+    rig.send(Command::RemixCellRestore {
+        deck: A,
+        at,
+        path: path.clone(),
+        restore,
+    });
+    assert!(rig.engine.wait_for_loads().is_empty());
+    let info = rig.engine.snapshot().decks[0].remix.cells[2][5]
+        .clone()
+        .unwrap();
+    assert_eq!(
+        (
+            info.mode,
+            info.bpm,
+            info.gain_db,
+            info.gate,
+            info.reverse,
+            info.pitch,
+            info.grid_ms
+        ),
+        (
+            CellMode::OneShot,
+            restore.bpm,
+            -6.0,
+            true,
+            true,
+            -5.0,
+            -40.0
+        )
+    );
+    assert_eq!(info.path.as_deref(), Some(path.as_path()));
+    // A plain load names its file too, and takes the settings of the decode.
+    load(&mut rig, at, path.clone());
+    let plain = rig.engine.snapshot().decks[0].remix.cells[2][5]
+        .clone()
+        .unwrap();
+    assert_eq!(
+        (plain.mode, plain.gate, plain.reverse),
+        (CellMode::Loop, false, false)
+    );
+    assert_eq!(plain.path.as_deref(), Some(path.as_path()));
+    let loud = CellRestore {
+        gain_db: 13.0,
+        ..restore
+    };
+    let high = CellRestore {
+        pitch: 12.5,
+        ..restore
+    };
+    let far = CellRestore {
+        grid_ms: 1001.0,
+        ..restore
+    };
+    assert!(
+        rig.engine
+            .dispatch(Command::RemixCellRestore {
+                deck: A,
+                at,
+                path: path.clone(),
+                restore: far,
+            })
+            .is_err()
+    );
+    assert!(
+        rig.engine
+            .dispatch(Command::RemixCellRestore {
+                deck: A,
+                at,
+                path: path.clone(),
+                restore: high,
+            })
+            .is_err()
+    );
+    assert!(
+        rig.engine
+            .dispatch(Command::RemixCellRestore {
+                deck: A,
+                at,
+                path,
+                restore: loud,
+            })
+            .is_err()
+    );
+}
+
+#[test]
+fn a_cell_of_a_set_whose_file_is_gone_is_left_empty() {
+    let mut rig = remix_rig();
+    let at = cell(1, 3);
+    load(&mut rig, at, sample_file("replaced", &sine(440.0, 0.5)));
+    let gone = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("remix-no-such-file.wav");
+    rig.send(Command::RemixCellRestore {
+        deck: A,
+        at,
+        path: gone,
+        restore: CellRestore {
+            mode: CellMode::Loop,
+            bpm: None,
+            gain_db: 0.0,
+            gate: false,
+            reverse: false,
+            pitch: 0.0,
+            grid_ms: 0.0,
+        },
+    });
+    let events = rig.engine.wait_for_loads();
+    assert!(
+        matches!(events.as_slice(), [Event::RemixLoadFailed { deck: A, .. }]),
+        "{events:?}"
+    );
+    assert!(rig.engine.snapshot().decks[0].remix.cells[1][3].is_none());
+}
+
+/// Counts the tracks it is given.
+struct Counting(AtomicUsize);
+
+impl Analyser for Counting {
+    fn analyse(&self, samples: &[f32], rate: SampleRate) -> TrackAnalysis {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Steady.analyse(samples, rate)
+    }
+}
+
+#[test]
+fn a_cell_of_a_set_is_not_analysed() {
+    let analyser = Arc::new(Counting(AtomicUsize::new(0)));
+    let (engine, processor) = Engine::with_analyser(rate(), analyser.clone());
+    let mut rig = Rig { engine, processor };
+    rig.send(Command::DeckTypeSet {
+        deck: A,
+        kind: DeckKind::Remix,
+    });
+    let path = sample_file("unanalysed", &sine(440.0, 0.5));
+    load(&mut rig, cell(0, 0), path.clone());
+    assert_eq!(analyser.0.load(Ordering::SeqCst), 1);
+    rig.send(Command::RemixCellRestore {
+        deck: A,
+        at: cell(0, 1),
+        path,
+        restore: CellRestore {
+            mode: CellMode::Loop,
+            bpm: None,
+            gain_db: 2.0,
+            gate: false,
+            reverse: false,
+            pitch: 0.0,
+            grid_ms: 0.0,
+        },
+    });
+    assert!(rig.engine.wait_for_loads().is_empty());
+    assert_eq!(analyser.0.load(Ordering::SeqCst), 1);
+    let restored = rig.engine.snapshot().decks[0].remix.cells[0][1]
+        .clone()
+        .unwrap();
+    assert_eq!((restored.bpm, restored.gain_db), (None, 2.0));
+}
+
+#[test]
+fn a_whole_set_loads_at_once_into_a_deck_that_held_samples() {
+    let mut rig = remix_rig();
+    let path = sample_file("whole-set", &sine(440.0, 0.25));
+    // A full grid: every restore empties a cell before it loads, 128 swaps with no audio between.
+    for slot in 0..4 {
+        for index in 0..16 {
+            load(&mut rig, cell(slot, index), path.clone());
+        }
+    }
+    // Every cell of the grid, sent in one go as the application does, with no audio between.
+    for slot in 0..4 {
+        for index in 0..16 {
+            rig.send(Command::RemixCellRestore {
+                deck: A,
+                at: cell(slot, index),
+                path: path.clone(),
+                restore: CellRestore {
+                    mode: CellMode::OneShot,
+                    bpm: None,
+                    gain_db: -1.0,
+                    gate: false,
+                    reverse: false,
+                    pitch: 0.0,
+                    grid_ms: 0.0,
+                },
+            });
+        }
+    }
+    assert!(rig.engine.wait_for_loads().is_empty());
+    rig.run(0.1);
+    let remix = &rig.engine.snapshot().decks[0].remix;
+    for slot in &remix.cells {
+        for info in slot {
+            let info = info.as_ref().unwrap();
+            assert_eq!((info.mode, info.gain_db), (CellMode::OneShot, -1.0));
+        }
+    }
+}
+
+#[test]
 fn the_commands_parse_their_parameters() {
     let parse = |id: &str, pairs: &[(&str, &str)]| {
         let args: Args = pairs
             .iter()
             .map(|(name, value)| {
                 // Choices are text, as the command line gives them.
-                let numeric = ["slot", "cell", "db", "bpm", "level"].contains(name);
+                let numeric =
+                    ["slot", "cell", "db", "bpm", "level", "semitones", "grid_ms"].contains(name);
                 let value = match value.parse::<f64>() {
                     Ok(number) if numeric => Value::Number(number),
                     _ => Value::Text((*value).to_owned()),
@@ -900,4 +1174,431 @@ fn the_commands_parse_their_parameters() {
         Ok(Command::RemixQuantizeSet { beats: Some(8), .. })
     ));
     assert!(parse("remix.quantize.set", &[("deck", "a"), ("beats", "3")]).is_err());
+    let restore = |bpm: &str, trigger: &str, play: &str| {
+        parse(
+            "remix.cell.restore",
+            &[
+                ("deck", "a"),
+                ("slot", "2"),
+                ("cell", "3"),
+                ("path", "kick.wav"),
+                ("mode", "loop"),
+                ("bpm", bpm),
+                ("db", "-3"),
+                ("trigger", trigger),
+                ("play", play),
+                ("semitones", "-3"),
+                ("grid_ms", "25"),
+            ],
+        )
+    };
+    assert!(matches!(
+        restore("0", "gate", "reverse"),
+        Ok(Command::RemixCellRestore {
+            at: CellId { slot: 1, cell: 2 },
+            restore: CellRestore {
+                bpm: None,
+                gate: true,
+                reverse: true,
+                pitch: -3.0,
+                grid_ms: 25.0,
+                ..
+            },
+            ..
+        })
+    ));
+    assert!(matches!(
+        restore("128", "latch", "forward"),
+        Ok(Command::RemixCellRestore {
+            restore: CellRestore {
+                bpm: Some(_),
+                gate: false,
+                reverse: false,
+                ..
+            },
+            ..
+        })
+    ));
+    assert!(restore("10", "latch", "forward").is_err());
+    assert!(restore("0", "hold", "forward").is_err());
+    assert!(restore("0", "latch", "backward").is_err());
+}
+
+/// The largest step between two neighbouring samples.
+fn largest_step(left: &[f32]) -> f32 {
+    left.windows(2)
+        .map(|pair| (pair[1] - pair[0]).abs())
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn with_key_lock_a_slot_keeps_the_pitch_of_a_loop_played_faster() {
+    let mut rig = remix_rig();
+    rig.engine.set_key_lock_pumped();
+    load(
+        &mut rig,
+        cell(0, 0),
+        sample_file("keylock", &sine(440.0, 1.0)),
+    );
+    // At 120 BPM on the clock a cell of 100 BPM plays 1.2 times faster: 528 Hz without key lock.
+    rig.send(Command::RemixCellBpmSet {
+        deck: A,
+        at: cell(0, 0),
+        bpm: Bpm::new(100.0).unwrap(),
+    });
+    trigger(&mut rig, cell(0, 0));
+    rig.run(0.6);
+    let plain = rig.run(0.5);
+    assert!(
+        amplitude(&plain, 528.0) > 0.4,
+        "{}",
+        amplitude(&plain, 528.0)
+    );
+
+    rig.send(Command::RemixSlotKeyLockToggle { deck: A, slot: 0 });
+    assert!(rig.engine.snapshot().decks[0].remix.key_lock[0]);
+    // The stretch takes the cell that starts.
+    trigger(&mut rig, cell(0, 0));
+    rig.run(0.6);
+    // Two seconds cross the end of the loop of 0.83 s twice, with no seek and no click.
+    let locked = rig.run(2.0);
+    for part in locked.chunks(24_000) {
+        assert!(amplitude(part, 440.0) > 0.4, "{}", amplitude(part, 440.0));
+        assert!(amplitude(part, 528.0) < 0.05, "{}", amplitude(part, 528.0));
+    }
+    // A sine of 0.5 at 440 Hz moves by at most 0.029 from one sample to the next.
+    assert!(largest_step(&locked) < 0.04, "{}", largest_step(&locked));
+
+    rig.send(Command::RemixSlotKeyLockToggle { deck: A, slot: 0 });
+    rig.run(0.2);
+    let again = rig.run(0.5);
+    assert!(
+        amplitude(&again, 528.0) > 0.4,
+        "{}",
+        amplitude(&again, 528.0)
+    );
+}
+
+#[test]
+fn the_pitch_of_a_cell_is_heard_only_with_the_key_lock_of_its_slot() {
+    let mut rig = remix_rig();
+    rig.engine.set_key_lock_pumped();
+    load(
+        &mut rig,
+        cell(0, 0),
+        sample_file("pitch", &sine(440.0, 1.0)),
+    );
+    rig.send(Command::RemixCellBpmSet {
+        deck: A,
+        at: cell(0, 0),
+        bpm: Bpm::new(100.0).unwrap(),
+    });
+    // Seven semitones up, asked as 6.6: the pitch moves in whole semitones.
+    rig.send(Command::RemixCellPitchSet {
+        deck: A,
+        at: cell(0, 0),
+        semitones: 6.6,
+    });
+    let info = rig.engine.snapshot().decks[0].remix.cells[0][0]
+        .clone()
+        .unwrap();
+    assert_eq!(info.pitch, 7.0);
+    trigger(&mut rig, cell(0, 0));
+    rig.run(0.6);
+    // Without key lock the pitch follows the speed alone: 1.2 times 440 Hz.
+    let plain = rig.run(0.5);
+    assert!(
+        amplitude(&plain, 528.0) > 0.4,
+        "{}",
+        amplitude(&plain, 528.0)
+    );
+
+    rig.send(Command::RemixSlotKeyLockToggle { deck: A, slot: 0 });
+    trigger(&mut rig, cell(0, 0));
+    rig.run(0.8);
+    let fifth = 440.0 * 2f64.powf(7.0 / 12.0);
+    let shifted = rig.run(1.0);
+    assert!(
+        amplitude(&shifted, fifth) > 0.4,
+        "{}",
+        amplitude(&shifted, fifth)
+    );
+    assert!(
+        amplitude(&shifted, 528.0) < 0.05,
+        "{}",
+        amplitude(&shifted, 528.0)
+    );
+    assert!(
+        rig.engine
+            .dispatch(Command::RemixCellPitchSet {
+                deck: A,
+                at: cell(0, 0),
+                semitones: 13.0,
+            })
+            .is_err()
+    );
+}
+
+#[test]
+fn key_lock_turned_on_under_a_cell_that_plays_takes_that_cell() {
+    let mut rig = remix_rig();
+    rig.engine.set_key_lock_pumped();
+    load(
+        &mut rig,
+        cell(0, 3),
+        sample_file("lock-later", &sine(440.0, 1.0)),
+    );
+    rig.send(Command::RemixCellBpmSet {
+        deck: A,
+        at: cell(0, 3),
+        bpm: Bpm::new(100.0).unwrap(),
+    });
+    trigger(&mut rig, cell(0, 3));
+    rig.run(0.6);
+    // The slot gets its stretch while the cell plays, and nothing triggers it again.
+    rig.send(Command::RemixSlotKeyLockToggle { deck: A, slot: 0 });
+    rig.run(0.3);
+    // Measured a fifth of a second at a time, across two ends of the loop.
+    let locked = rig.run(2.0);
+    for chunk in locked.chunks(9_600) {
+        assert!(amplitude(chunk, 440.0) > 0.4, "{}", amplitude(chunk, 440.0));
+        assert!(
+            amplitude(chunk, 528.0) < 0.05,
+            "{}",
+            amplitude(chunk, 528.0)
+        );
+    }
+}
+
+#[test]
+fn a_cell_turned_backwards_while_it_plays_goes_back_from_where_it_is() {
+    let mut rig = remix_rig();
+    // A ramp from -0.4 to 0.4 over a second: turned around where it is, it falls from the
+    // level it had reached; read from the mirrored place, it would jump.
+    let frames = RATE as usize;
+    let ramp: Vec<f32> = (0..frames)
+        .map(|frame| -0.4 + 0.8 * frame as f32 / frames as f32)
+        .collect();
+    load(&mut rig, cell(0, 0), sample_file("turn", &ramp));
+    trigger(&mut rig, cell(0, 0));
+    // The cell starts on the next beat and is turned around partway up the ramp.
+    let mut heard = rig.run(0.7);
+    rig.send(Command::RemixCellReverseToggle {
+        deck: A,
+        at: cell(0, 0),
+    });
+    heard.extend(rig.run(0.05));
+    let after = &heard[heard.len() - 4_800..];
+    assert!(largest_step(after) < 0.01, "{}", largest_step(after));
+}
+
+#[test]
+fn a_loop_made_a_one_shot_after_a_few_passes_ends_at_the_end_of_its_pass() {
+    let mut rig = remix_rig();
+    // Half a second of sine from the next beat at 0.5 s: its third pass runs from 1.5 s to
+    // 2.0 s and becomes the last one at 1.85 s.
+    load(
+        &mut rig,
+        cell(0, 0),
+        sample_file("last-pass", &sine(440.0, 0.5)),
+    );
+    trigger(&mut rig, cell(0, 0));
+    rig.run(1.85);
+    rig.send(Command::RemixCellModeSet {
+        deck: A,
+        at: cell(0, 0),
+        mode: CellMode::OneShot,
+    });
+    let rest = rig.run(0.25);
+    assert!(
+        amplitude(&rest[..2_400], 440.0) > 0.4,
+        "{}",
+        amplitude(&rest[..2_400], 440.0)
+    );
+    assert!(
+        rest[rest.len() - 2_400..]
+            .iter()
+            .all(|sample| sample.abs() < 1e-3)
+    );
+}
+
+/// A loop at `hz` playing in slot 1 of a remix deck.
+fn slot_rig(name: &str, hz: f64) -> Rig {
+    let mut rig = remix_rig();
+    load(&mut rig, cell(0, 0), sample_file(name, &sine(hz, 1.0)));
+    trigger(&mut rig, cell(0, 0));
+    rig.run(1.0);
+    rig
+}
+
+#[test]
+fn the_filter_of_a_slot_takes_its_highs_away_and_leaves_it_alone_in_the_middle() {
+    let mut rig = slot_rig("filter", 3_000.0);
+    let open = amplitude(&rig.run(0.5), 3_000.0);
+    assert!(open > 0.4, "{open}");
+
+    rig.send(Command::RemixSlotFilterSet {
+        deck: A,
+        slot: 0,
+        position: -0.9,
+    });
+    rig.run(0.2);
+    let low_passed = amplitude(&rig.run(0.5), 3_000.0);
+    assert!(low_passed < open / 10.0, "{low_passed} against {open}");
+    assert_eq!(rig.engine.snapshot().decks[A.index()].remix.filter[0], -0.9);
+
+    rig.send(Command::RemixSlotFilterSet {
+        deck: A,
+        slot: 0,
+        position: 0.0,
+    });
+    rig.run(0.2);
+    let back = amplitude(&rig.run(0.5), 3_000.0);
+    assert!((back - open).abs() < 0.002, "{back} against {open}");
+
+    for position in [1.5, -1.01, f64::NAN] {
+        let refused = rig.engine.dispatch(Command::RemixSlotFilterSet {
+            deck: A,
+            slot: 0,
+            position,
+        });
+        assert!(refused.is_err(), "{position}");
+    }
+    assert_eq!(rig.engine.snapshot().decks[A.index()].remix.filter[0], 0.0);
+}
+
+#[test]
+fn a_slot_goes_through_the_effects_of_its_channel_only_with_its_fx_key() {
+    let mut rig = slot_rig("fx-send", 1_000.0);
+    // Unit 1 on deck A: its filter fully to the low-pass, fully wet.
+    let unit = FxUnit::ALL[0];
+    for command in [
+        Command::FxSlotEffectSet {
+            unit,
+            slot: 0,
+            effect: Some(EffectKind::Filter),
+        },
+        Command::FxSlotAmountSet {
+            unit,
+            slot: 0,
+            position: 0.0,
+        },
+        Command::FxSlotToggle { unit, slot: 0 },
+        Command::FxUnitDryWetSet {
+            unit,
+            position: 1.0,
+        },
+        Command::MixerFxAssignToggle { deck: A, unit },
+    ] {
+        rig.send(command);
+    }
+    rig.run(0.2);
+    let around = amplitude(&rig.run(0.5), 1_000.0);
+    // The slot goes around the unit: the tone is heard as it is.
+    assert!(around > 0.4, "{around}");
+
+    rig.send(Command::RemixSlotFxSendToggle { deck: A, slot: 0 });
+    assert!(rig.engine.snapshot().decks[A.index()].remix.fx_send[0]);
+    rig.run(0.2);
+    let through = amplitude(&rig.run(0.5), 1_000.0);
+    assert!(through < around / 10.0, "{through} against {around}");
+
+    rig.send(Command::RemixSlotFxSendToggle { deck: A, slot: 0 });
+    rig.run(0.2);
+    let again = amplitude(&rig.run(0.5), 1_000.0);
+    assert!((again - around).abs() < 0.002, "{again} against {around}");
+}
+
+#[test]
+fn a_cued_slot_is_heard_in_the_headphones_before_the_fader() {
+    let mut rig = slot_rig("cue", 1_000.0);
+    rig.send(Command::MixerFaderSet {
+        deck: A,
+        position: 0.0,
+    });
+    let output = rig.run_channels(0.5, 4);
+    assert!(channel(&output, 4, 2).iter().all(|sample| *sample == 0.0));
+
+    rig.send(Command::RemixSlotCueToggle { deck: A, slot: 0 });
+    assert!(rig.engine.snapshot().decks[A.index()].remix.cue[0]);
+    rig.run_channels(0.2, 4);
+    let output = rig.run_channels(0.5, 4);
+    for side in [2, 3] {
+        let heard = amplitude(&channel(&output, 4, side), 1_000.0);
+        assert!((heard - 0.5).abs() < 0.01, "{side}: {heard}");
+    }
+    // The closed fader keeps it out of the master.
+    assert!(amplitude(&channel(&output, 4, 0), 1_000.0) < 0.001);
+
+    // Pre-listening the channel too does not hear the slot twice.
+    rig.send(Command::MixerCueToggle { deck: A });
+    rig.run_channels(0.2, 4);
+    let output = rig.run_channels(0.5, 4);
+    let heard = amplitude(&channel(&output, 4, 2), 1_000.0);
+    assert!((heard - 0.5).abs() < 0.01, "{heard}");
+}
+
+/// The frame, counted from the next beat, where a click 0.1 s into a one-beat sample is heard
+/// with the grid of its cell at `ms`, in `mode`.
+fn heard_with_grid(name: &str, ms: f64, mode: CellMode) -> i64 {
+    let mut rig = remix_rig();
+    let mut mono = vec![0.0; BEAT];
+    mono[BEAT / 5] = 0.5;
+    load(&mut rig, cell(0, 0), sample_file(name, &mono));
+    rig.send(Command::RemixCellModeSet {
+        deck: A,
+        at: cell(0, 0),
+        mode,
+    });
+    rig.send(Command::RemixCellGridSet {
+        deck: A,
+        at: cell(0, 0),
+        ms,
+    });
+    assert_eq!(
+        rig.engine.snapshot().decks[0].remix.cells[0][0]
+            .as_ref()
+            .unwrap()
+            .grid_ms,
+        ms
+    );
+    let before = rig.run(0.1);
+    trigger(&mut rig, cell(0, 0));
+    let heard = onset(&rig.run(1.0), 0.1).unwrap() + before.len();
+    // The clock places its beat on a frame, either side of the exact time.
+    heard as i64 - BEAT as i64
+}
+
+/// `docs/behavior/remix-deck.md`, *Grid of a cell*: the cell starts on the beat from where the
+/// grid of its sample puts the first beat.
+#[test]
+fn a_cell_starts_on_the_beat_from_where_its_grid_puts_the_first_beat() {
+    let at = BEAT as i64 / 5;
+    let near = |heard: i64, frame: i64| heard.abs_diff(frame) <= 8;
+    let unmoved = heard_with_grid("grid-none", 0.0, CellMode::Loop);
+    assert!(near(unmoved, at), "{unmoved}");
+    // The first beat moved onto the click: the click falls on the beat of the clock.
+    let onto = heard_with_grid("grid-onto", 100.0, CellMode::Loop);
+    assert!(near(onto, 0), "{onto}");
+    // Before the sample, a loop starts that far before its end and goes round.
+    let early = heard_with_grid("grid-early", -100.0, CellMode::Loop);
+    assert!(near(early, 2 * at), "{early}");
+    // A one-shot cannot start before its sample: it starts at its beginning.
+    let once = heard_with_grid("grid-once", -100.0, CellMode::OneShot);
+    assert!(near(once, at), "{once}");
+
+    let mut rig = remix_rig();
+    load(&mut rig, cell(0, 0), sample_file("grid-far", &click(0.25)));
+    for ms in [1000.5, -1000.5, f64::NAN] {
+        assert!(
+            rig.engine
+                .dispatch(Command::RemixCellGridSet {
+                    deck: A,
+                    at: cell(0, 0),
+                    ms,
+                })
+                .is_err(),
+            "{ms}"
+        );
+    }
 }

@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 use platter_core::{DeckId, TrackMemory};
 use platter_engine::Command;
 use platter_library::{
-    Library, NodeId, NodeKind, Query, SqliteLibrary, Timestamp, TrackTags, parse_rules,
+    Library, NodeId, NodeKind, Query, RemixSetCell, SqliteLibrary, Timestamp, TrackTags,
+    parse_rules,
 };
 use platter_ui_egui::collection::{Collection, Kept, TagWriting};
 use platter_ui_egui::command::{
@@ -2061,4 +2062,114 @@ fn the_stems_of_a_folder_are_attached_to_the_selected_track_and_removed() {
     assert!(browser.take_unattached().is_empty());
     change(&mut browser, AppCommand::BrowserStemsRemove);
     assert!(!has_stems(&browser));
+}
+
+#[test]
+fn a_remix_set_saved_through_the_browser_is_listed_and_read_back_for_a_deck() {
+    let root = place("collection-remix-set");
+    let mut browser = browser(&root, root.join("library.sqlite"));
+    wait(&mut browser, |browser| !browser.collection_busy());
+    let cell = RemixSetCell {
+        slot: 1,
+        cell: 3,
+        path: root.join("music").join("a-side.wav"),
+        one_shot: true,
+        bpm: None,
+        gain_db: 2.0,
+        gate: false,
+        reverse: true,
+        pitch: 0.0,
+        grid_ms: 0.0,
+    };
+    browser.save_remix_set("Peak tools".to_owned(), vec![cell.clone()]);
+    wait(&mut browser, |browser| {
+        !collection(browser).remix_sets.is_empty()
+    });
+    let listed = collection(&browser).remix_sets;
+    assert_eq!(
+        listed
+            .iter()
+            .map(|set| (set.name.as_str(), set.cells))
+            .collect::<Vec<_>>(),
+        [("Peak tools", 1)]
+    );
+    // Its sample is taken into the collection and listed under *Samples*:
+    // `docs/behavior/remix-deck.md`, *Samples*.
+    wait(&mut browser, |browser| {
+        collection(browser).tracks == Some(1)
+    });
+    change(
+        &mut browser,
+        AppCommand::BrowserNodeSelect {
+            node: BrowserNode::Samples,
+        },
+    );
+    wait(&mut browser, |browser| names(browser).len() == 1);
+    assert!(collection(&browser).samples);
+    assert!(!collection(&browser).current);
+    browser.apply(&AppCommand::RemixSetLoad {
+        deck: DeckId::C,
+        set: listed[0].id,
+    });
+    let mut loaded = None;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while loaded.is_none() {
+        assert!(Instant::now() < deadline, "the library never answered");
+        browser.poll();
+        loaded = browser.take_loaded_set();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (deck, set) = loaded.unwrap();
+    assert_eq!((deck, set.name.as_str()), (DeckId::C, "Peak tools"));
+    assert_eq!(set.cells, [cell]);
+    assert!(browser.take_loaded_set().is_none());
+
+    // Exported as a folder and imported back, it is kept beside itself under a free name, its
+    // sample the copy in that folder.
+    let exports = root.join("exports");
+    std::fs::create_dir_all(&exports).unwrap();
+    change(
+        &mut browser,
+        AppCommand::RemixSetExport {
+            set: listed[0].id,
+            path: exports.clone(),
+        },
+    );
+    assert_eq!(
+        collection(&browser).exchanged,
+        Some(PlaylistFileOutcome::SetExported {
+            folder: "Peak tools".to_owned(),
+            cells: 1,
+            skipped: 0,
+        })
+    );
+    change(
+        &mut browser,
+        AppCommand::RemixSetImport {
+            path: exports.join("Peak tools"),
+        },
+    );
+    assert_eq!(
+        collection(&browser).exchanged,
+        Some(PlaylistFileOutcome::SetImported {
+            name: "Peak tools (2)".to_owned(),
+            cells: 1,
+            skipped: 0,
+        })
+    );
+    let names = |browser: &FileBrowser| {
+        collection(browser)
+            .remix_sets
+            .iter()
+            .map(|set| set.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&browser), ["Peak tools", "Peak tools (2)"]);
+
+    // Deleted from its menu in the tree, the set leaves the list.
+    change(
+        &mut browser,
+        AppCommand::RemixSetDelete { set: listed[0].id },
+    );
+    assert_eq!(names(&browser), ["Peak tools (2)"]);
 }

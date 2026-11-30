@@ -25,9 +25,12 @@ of English letters only, or fold the text in Rust and compare the folded form.
   Apache-2.0 or Zlib. The crate `platter-library` alone uses it, and no type of rusqlite shows
   in its interface: `StoreError` keeps the cause behind its `source`.
 - The file says it is a library with `PRAGMA application_id` set to "PLTR", and gives the
-  version of its tables in `PRAGMA user_version`, now 6: version 2 added the preparation list,
+  version of its tables in `PRAGMA user_version`, now 9: version 2 added the preparation list,
   version 3 the favourites, version 4 the colour, rating and comment of a track, version 5 what
-  a deck learned of it and version 6 the rules of the smart playlists, and an older
+  a deck learned of it, version 6 the rules of the smart playlists, version 7 the stems of a
+  track, version 8 the remix sets (`docs/decisions/0049-remix-sets.md`), version 9 the pitch
+  of their cells (`docs/decisions/0050-remix-slot-key-lock.md`) and version 10 the grid of
+  their samples (`docs/behavior/remix-deck.md`, *Grid of a cell*), and an older
   file is brought up to date when opened. Opening reads both before writing
   anything: an empty file is given the tables, a file with another id or with tables of its own
   is refused, and a version above the one the code writes is refused. A later schema adds a

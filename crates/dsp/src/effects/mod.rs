@@ -14,6 +14,7 @@ mod delay;
 mod filter;
 mod gater;
 mod modulation;
+pub mod pattern;
 mod reverb;
 mod shared;
 mod slicer;

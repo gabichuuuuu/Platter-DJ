@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use platter_core::SampleRate;
 use platter_dsp::Frame;
-use platter_dsp::stretch::Stretch;
+use platter_dsp::stretch::{Source, Stretch};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::rt::TrackAudio;
@@ -61,6 +61,9 @@ const EPSILON: f64 = 1e-9;
 const PERIOD_SECONDS: f64 = 0.002;
 /// How long the start waits for each worker to say whether it runs at the priority of audio.
 const RAISE_WAIT: Duration = Duration::from_secs(1);
+/// Samples a stretch of a remix slot may have waiting to be taken: a set loaded twice into the
+/// slot, each cell emptied and filled, before a worker takes them.
+const PART_UPDATES: usize = 64;
 
 enum Request {
     Seek {
@@ -68,6 +71,8 @@ enum Request {
         frame: f64,
         tempo: f64,
         pitch: f64,
+        /// The sample a stretch that serves several plays from this seek on.
+        source: Option<Source>,
     },
     Change {
         epoch: u32,
@@ -110,6 +115,8 @@ pub struct Remote {
     lead: u64,
     /// A seek the queue of requests had no room for yet.
     pending: Option<(f64, f64, f64)>,
+    /// The sample the next seek sends, for a stretch that serves several.
+    choice: Option<Source>,
     /// Counts the frames asked while playing that the worker had not rendered in time.
     starved: Arc<AtomicUsize>,
     /// Keeps the workers running while the stretch plays, even once the engine stopped handing
@@ -129,11 +136,13 @@ impl Remote {
             frame,
             tempo,
             pitch,
+            source: self.choice,
         };
         if self.requests.push(seek).is_err() {
             return;
         }
         self.pending = None;
+        self.choice = None;
         for index in 0..self.ahead_len {
             let (at, tempo, pitch) = self.ahead[(self.ahead_start + index) % AHEAD];
             let change = Request::Change {
@@ -243,12 +252,72 @@ impl Stretch for Remote {
         self.last = rendered.position;
         Some((rendered.frame, rendered.position))
     }
+
+    fn choose(&mut self, source: Source) {
+        self.choice = Some(source);
+    }
+}
+
+/// A sample for one of the parts of a stretch that serves several, or none.
+struct PartUpdate(usize, Option<TrackAudio>);
+
+/// What a stretch reads on its worker: one track, or the samples of the cells of a remix slot,
+/// of which it plays the one its last seek chose.
+enum Feed {
+    Track(TrackAudio),
+    Parts {
+        parts: Vec<Option<TrackAudio>>,
+        updates: Consumer<PartUpdate>,
+        current: usize,
+    },
+}
+
+impl Feed {
+    fn samples(&self) -> &[f32] {
+        match self {
+            Self::Track(track) => track.samples(),
+            Self::Parts { parts, current, .. } => parts
+                .get(*current)
+                .and_then(Option::as_ref)
+                .map_or(&[], TrackAudio::samples),
+        }
+    }
+
+    /// Takes the samples the control side sent; one replaced is freed here, on the worker.
+    fn take_updates(&mut self) {
+        if let Self::Parts { parts, updates, .. } = self {
+            while let Ok(PartUpdate(part, audio)) = updates.pop() {
+                if let Some(slot) = parts.get_mut(part) {
+                    *slot = audio;
+                }
+            }
+        }
+    }
+
+    fn choose(&mut self, source: Source) {
+        if let Self::Parts { current, .. } = self {
+            *current = source.part;
+        }
+    }
+}
+
+/// The control side of a stretch that serves several samples: it hands each part its sample.
+pub struct Parts {
+    updates: Producer<PartUpdate>,
+}
+
+impl Parts {
+    /// Gives `part` its sample, or empties it. False when the worker has not taken the samples
+    /// sent before; the caller sends this one again later.
+    pub fn set(&mut self, part: usize, audio: Option<TrackAudio>) -> bool {
+        self.updates.push(PartUpdate(part, audio)).is_ok()
+    }
 }
 
 /// A stretch and its track on a worker, with the ends of the queues of its [`Remote`].
 struct Job {
     stretch: Box<dyn Stretch>,
-    track: TrackAudio,
+    track: Feed,
     requests: Consumer<Request>,
     rendered: Producer<Rendered>,
     reserve: usize,
@@ -271,6 +340,7 @@ impl Job {
     /// Takes the waiting requests. Of several seeks only the last is done, with the changes
     /// asked after it.
     fn take_requests(&mut self) {
+        self.track.take_updates();
         let mut seek = None;
         while let Ok(request) = self.requests.pop() {
             match request {
@@ -279,7 +349,12 @@ impl Job {
                     frame,
                     tempo,
                     pitch,
+                    source,
                 } => {
+                    if let Some(source) = source {
+                        self.track.choose(source);
+                        self.stretch.choose(source);
+                    }
                     seek = Some((frame, tempo, pitch));
                     self.epoch = epoch;
                     self.changes.clear();
@@ -372,7 +447,7 @@ fn pass(jobs: &mut Vec<Job>) {
 /// A stretch and the [`Remote`] that stands for it, joined by their queues.
 fn pair(
     stretch: Box<dyn Stretch>,
-    track: TrackAudio,
+    track: Feed,
     engine_rate: SampleRate,
     starved: Arc<AtomicUsize>,
 ) -> (Remote, Job) {
@@ -396,6 +471,7 @@ fn pair(
         started: false,
         lead,
         pending: None,
+        choice: None,
         starved,
         _pool: None,
     };
@@ -534,7 +610,12 @@ impl StretchPool {
         stretch: Box<dyn Stretch>,
         track: &TrackAudio,
     ) -> Box<dyn Stretch> {
-        let (mut remote, job) = pair(stretch, track.clone(), self.rate, Arc::clone(&self.starved));
+        let (mut remote, job) = pair(
+            stretch,
+            Feed::Track(track.clone()),
+            self.rate,
+            Arc::clone(&self.starved),
+        );
         remote._pool = Some(Arc::clone(self));
         match &self.runner {
             Runner::Threads(workers) => {
@@ -559,6 +640,38 @@ impl StretchPool {
                 Err(_) => job.stretch,
             },
         }
+    }
+}
+
+impl StretchPool {
+    /// Hands a stretch that serves `parts` samples to a worker: the stretch of a remix slot,
+    /// whose cells take turns. `None` when no worker takes it: such a stretch never runs on the
+    /// audio thread, where the sixteen slots of four decks would not fit.
+    pub fn adopt_parts(
+        self: &Arc<Self>,
+        stretch: Box<dyn Stretch>,
+        parts: usize,
+    ) -> Option<(Remote, Parts)> {
+        let (sender, updates) = RingBuffer::new(PART_UPDATES);
+        let feed = Feed::Parts {
+            parts: (0..parts).map(|_| None).collect(),
+            updates,
+            current: 0,
+        };
+        let (mut remote, job) = pair(stretch, feed, self.rate, Arc::clone(&self.starved));
+        remote._pool = Some(Arc::clone(self));
+        match &self.runner {
+            Runner::Threads(workers) => {
+                let count = workers.len();
+                if count == 0 {
+                    return None;
+                }
+                let index = self.next.fetch_add(1, Ordering::Relaxed) % count;
+                workers[index].arriving.lock().ok()?.push(job).ok()?;
+            }
+            Runner::Pumped(jobs) => jobs.lock().ok()?.push(job),
+        }
+        Some((remote, Parts { updates: sender }))
     }
 }
 
@@ -614,7 +727,7 @@ mod tests {
     fn remote() -> (Remote, Job) {
         pair(
             Box::new(Fake { position: 0.0 }),
-            track(),
+            Feed::Track(track()),
             SampleRate::new(RATE).unwrap(),
             Arc::new(AtomicUsize::new(0)),
         )

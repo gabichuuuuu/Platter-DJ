@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+use crate::lights::LightProblem;
 use crate::{
     Action, Arg, Args, Binding, Control, Encoding, HidControl, HidPart, Kind, MAX_MODIFIER_VALUE,
     MAX_REPORT_BYTES, MODIFIERS, Steps,
@@ -26,6 +27,16 @@ pub enum MappingError {
     Binding {
         number: usize,
         problem: BindingProblem,
+    },
+    /// An output report or a light that cannot be used, by its position among the lights,
+    /// counted from one: `docs/behavior/hid-controllers.md`, *Lights*.
+    Light {
+        number: usize,
+        problem: LightProblem,
+    },
+    HidReport {
+        number: usize,
+        problem: LightProblem,
     },
 }
 
@@ -72,6 +83,12 @@ impl fmt::Display for MappingError {
             Self::Binding { number, problem } => {
                 write!(f, "binding {number} of the mapping file: {problem}")
             }
+            Self::Light { number, problem } => {
+                write!(f, "light {number} of the mapping file: {problem}")
+            }
+            Self::HidReport { number, problem } => {
+                write!(f, "HID report {number} of the mapping file: {problem}")
+            }
         }
     }
 }
@@ -114,13 +131,17 @@ impl fmt::Display for BindingProblem {
 
 impl std::error::Error for MappingError {}
 
-pub(crate) fn parse(source: &str) -> Result<Vec<Binding>, MappingError> {
+/// The tables of a mapping file, once its size is checked.
+pub(crate) fn read_root(source: &str) -> Result<toml::Table, MappingError> {
     if source.len() > MAX_FILE_BYTES {
         return Err(MappingError::TooLarge);
     }
-    let root: toml::Table = source
+    source
         .parse()
-        .map_err(|error: toml::de::Error| MappingError::Syntax(error.message().to_owned()))?;
+        .map_err(|error: toml::de::Error| MappingError::Syntax(error.message().to_owned()))
+}
+
+pub(crate) fn parse(root: &toml::Table) -> Result<Vec<Binding>, MappingError> {
     let list = match root.get("binding") {
         None => return Ok(Vec::new()),
         Some(toml::Value::Array(list)) => list,
@@ -166,7 +187,7 @@ fn read_control(text: &str) -> Option<Control> {
 }
 
 /// `bit R B N`, `byte R B` or `word R B`: report `R`, byte `B` and bit `N`.
-fn read_hid(text: &str) -> Option<Control> {
+pub(crate) fn read_hid(text: &str) -> Option<Control> {
     let words: Vec<&str> = text.split_whitespace().collect();
     let (kind, report, byte, bit) = match words.as_slice() {
         [kind, report, byte] => (*kind, *report, *byte, None),

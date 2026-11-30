@@ -2,10 +2,13 @@
 
 mod common;
 
+use std::path::PathBuf;
+
 use common::{RATE, Rig, sine_file};
-use platter_core::DeckId;
-use platter_engine::{Command, EngineError, LoopPhase, LoopSource, MixerMode};
-use platter_testkit::measure::{max_step, rms};
+use platter_core::{Bpm, DeckId};
+use platter_engine::DeckKind;
+use platter_engine::{CellId, Command, EngineError, Event, LoopPhase, LoopSource, MixerMode};
+use platter_testkit::measure::{max_step, rms, sine_fit};
 
 const A: DeckId = DeckId::A;
 const B: DeckId = DeckId::B;
@@ -145,6 +148,95 @@ fn a_size_that_does_not_fit_is_halved() {
     let snapshot = rig.engine.snapshot().loop_recorder;
     assert_eq!(snapshot.phase, LoopPhase::Recording);
     assert!((snapshot.seconds - 19.2).abs() < 1e-9, "{snapshot:?}");
+}
+
+/// `docs/behavior/remix-deck.md`, *Capture*: the loop goes into a cell whole, with the tempo it
+/// was recorded at.
+#[test]
+fn the_loop_is_captured_into_a_cell_of_a_remix_deck() {
+    let at = CellId::new(1, 2).unwrap();
+    let capture = Command::RemixCellCaptureRecorder { deck: B, at };
+    let mut empty = Rig::new();
+    assert!(matches!(
+        empty.engine.dispatch(capture.clone()),
+        Err(EngineError::NoLoopToCapture)
+    ));
+    let mut rig = recorded_a("loop-capture");
+    let samples = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("loop-capture-samples");
+    let _ = std::fs::remove_dir_all(&samples);
+    rig.engine.set_samples_folder(Some(samples.clone()));
+    rig.send(capture);
+    // A bar at 48 kHz is two chunks of the copy: two blocks.
+    rig.run(0.05);
+    let events = rig.engine.wait_for_loads();
+    assert!(events.is_empty(), "{events:?}");
+    let info = rig.engine.snapshot().decks[1].remix.cells[1][2]
+        .clone()
+        .unwrap();
+    // The copy is written as a file a set can name, as long as the loop.
+    let written = info.path.clone().unwrap();
+    assert_eq!(&*written, samples.join("Loop recorder 1.wav"));
+    let decoded = platter_decode::decode_file(&written).unwrap();
+    assert!(
+        (decoded.seconds() - BAR_120).abs() < 1e-3,
+        "{}",
+        decoded.seconds()
+    );
+    assert!((info.seconds - BAR_120).abs() < 1e-9, "{}", info.seconds);
+    assert_eq!(info.bpm, Some(Bpm::new(120.0).unwrap()));
+    assert_eq!(&*info.name, "Loop recorder");
+    assert!(!rig.engine.snapshot().decks[1].remix.loading[1][2]);
+    // The cell plays the sine the loop holds, with the loop recorder paused.
+    rig.send(Command::LoopRecorderPlay);
+    rig.send(Command::RemixCellCaptureRecorder {
+        deck: A,
+        at: CellId::new(0, 0).unwrap(),
+    });
+    rig.run(0.05);
+    assert!(rig.engine.wait_for_loads().is_empty());
+    assert_eq!(
+        rig.engine.snapshot().decks[0].remix.cells[0][0]
+            .as_ref()
+            .and_then(|cell| cell.path.clone())
+            .as_deref(),
+        Some(samples.join("Loop recorder 2.wav").as_path())
+    );
+    rig.send(Command::DeckTypeSet {
+        deck: A,
+        kind: DeckKind::Remix,
+    });
+    rig.send(Command::RemixCellTrigger {
+        deck: A,
+        at: CellId::new(0, 0).unwrap(),
+    });
+    let out = rig.run(1.5);
+    let hz = 440.0 * rig.engine.snapshot().clock.bpm / 120.0;
+    let tail = &out[out.len() - 4_800..];
+    let amplitude = sine_fit(tail, hz, f64::from(RATE)).amplitude;
+    assert!(amplitude > 0.3, "{amplitude} at {hz} Hz");
+}
+
+#[test]
+fn a_capture_the_loop_changes_under_is_refused() {
+    let at = CellId::new(0, 0).unwrap();
+    let mut rig = recorded_a("loop-capture-overdub");
+    // The overdub starts in the same block as the copy, before its first chunk.
+    rig.send(Command::RemixCellCaptureRecorder { deck: B, at });
+    rig.send(Command::LoopRecorderRecord);
+    rig.run(0.05);
+    let events = rig.engine.poll();
+    assert!(
+        matches!(events.as_slice(), [Event::RemixLoadFailed { deck: B, .. }]),
+        "{events:?}"
+    );
+    assert!(rig.engine.snapshot().decks[1].remix.cells[0][0].is_none());
+    assert!(!rig.engine.snapshot().decks[1].remix.loading[0][0]);
+    // While the overdub runs, there is no loop to give whole.
+    assert!(matches!(
+        rig.engine
+            .dispatch(Command::RemixCellCaptureRecorder { deck: B, at }),
+        Err(EngineError::NoLoopToCapture)
+    ));
 }
 
 #[test]

@@ -277,6 +277,8 @@ pub struct FileBrowser {
     /// sessions.
     closed_folders: BTreeSet<NodeId>,
     history_closed: bool,
+    /// *Remix sets* shows the sets under it.
+    remix_sets_open: bool,
     /// The folder of the mix recorder, for *Recordings*.
     recordings: Option<PathBuf>,
     analysis: Option<AnalysisStatus>,
@@ -313,6 +315,7 @@ impl FileBrowser {
             columns: ListColumn::SHOWN_AT_FIRST.to_vec(),
             closed_folders: BTreeSet::new(),
             history_closed: false,
+            remix_sets_open: false,
             recordings: None,
             analysis: None,
             problem: None,
@@ -527,6 +530,23 @@ impl FileBrowser {
                 }
             }
             AppCommand::BrowserHistoryToggle => self.history_closed = !self.history_closed,
+            AppCommand::BrowserRemixSetsToggle => self.remix_sets_open = !self.remix_sets_open,
+            _ => {}
+        }
+    }
+
+    /// The commands of the menu of a remix set.
+    fn remix_set(&mut self, command: &AppCommand) {
+        let Some(collection) = &mut self.collection else {
+            return;
+        };
+        match command {
+            AppCommand::RemixSetLoad { deck, set } => collection.load_remix_set(*deck, *set),
+            AppCommand::RemixSetDelete { set } => collection.delete_remix_set(*set),
+            AppCommand::RemixSetExport { set, path } => {
+                collection.export_remix_set(*set, path.clone());
+            }
+            AppCommand::RemixSetImport { path } => collection.import_remix_set(path.clone()),
             _ => {}
         }
     }
@@ -753,6 +773,18 @@ impl FileBrowser {
     }
 
     /// Why folders gave no set of stems since the last call.
+    /// Keeps `cells` as the remix set `name`; without a library there is nowhere to keep it.
+    pub fn save_remix_set(&mut self, name: String, cells: Vec<platter_library::RemixSetCell>) {
+        if let Some(collection) = &mut self.collection {
+            collection.save_remix_set(name, cells);
+        }
+    }
+
+    /// The remix set read for a deck since the last call.
+    pub fn take_loaded_set(&mut self) -> Option<(DeckId, platter_library::RemixSet)> {
+        self.collection.as_mut()?.take_loaded_set()
+    }
+
     pub fn take_unattached(&mut self) -> Vec<String> {
         self.collection
             .as_mut()
@@ -998,6 +1030,9 @@ impl FileBrowser {
                     self.show_library(Source::History(session));
                 }
             }
+            AppCommand::BrowserNodeSelect {
+                node: BrowserNode::Samples,
+            } => self.show_library(Source::Samples),
             AppCommand::BrowserHistorySelect { session } => {
                 self.show_library(Source::History(*session));
             }
@@ -1008,7 +1043,8 @@ impl FileBrowser {
             AppCommand::BrowserSort { column } => self.sort(*column),
             AppCommand::BrowserColumnToggle { .. }
             | AppCommand::BrowserFolderToggle { .. }
-            | AppCommand::BrowserHistoryToggle => self.arrange(command),
+            | AppCommand::BrowserHistoryToggle
+            | AppCommand::BrowserRemixSetsToggle => self.arrange(command),
             AppCommand::LibraryImportFolder { path } => {
                 if let Some(collection) = &mut self.collection {
                     collection.import(path.clone());
@@ -1019,6 +1055,10 @@ impl FileBrowser {
                     collection.stop_import();
                 }
             }
+            AppCommand::RemixSetLoad { .. }
+            | AppCommand::RemixSetDelete { .. }
+            | AppCommand::RemixSetExport { .. }
+            | AppCommand::RemixSetImport { .. } => self.remix_set(command),
             AppCommand::BrowserPlaylistCreate { folder, item, name } => {
                 if let Some(collection) = &mut self.collection {
                     let kind = match item {
@@ -1236,6 +1276,7 @@ impl FileBrowser {
             pictures: self.pictures.clone(),
             closed_folders: self.closed_folders.iter().copied().collect(),
             history_open: !self.history_closed,
+            remix_sets_open: self.remix_sets_open,
             recordings: self.recordings.clone(),
             // The collection and the playlists name themselves; the panel draws their names.
             crumbs: if self.showing_library {

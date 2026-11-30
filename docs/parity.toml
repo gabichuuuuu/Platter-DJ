@@ -189,7 +189,7 @@ features = [
   { id = "insert-send", name = "Insert and send modes", milestone = "M4", status = "done", evidence = "cargo test -p platter-engine --test effects; insert, post fader and send (cargo test -p platter-engine --test live_input), set on the Mixer page, the send returned on outputs 5 and 6 and not tried with a real external mixer, see docs/behavior/effects.md" },
   { id = "first-eight", name = "First eight original effects: delay, reverb, flanger, phaser, filter, gater, slicer, bitcrusher", milestone = "M4", status = "done", evidence = "cargo test -p platter-dsp --test effects; measured with synthesised signals, not listened to, see docs/behavior/effects.md" },
   { id = "catalogue-rest", name = "Rest of the effects and mixer effects catalogue", milestone = "later", status = "planned" },
-  { id = "pattern-sequencer", name = "Pattern sequencer inside a unit (kits, patterns, pitch, decay, ducking) with own sounds", milestone = "M5", status = "planned" },
+  { id = "pattern-sequencer", name = "Pattern sequencer inside a unit (kits, patterns, pitch, decay, ducking) with own sounds", milestone = "M5", status = "done", evidence = "cargo test -p platter-dsp pattern; cargo test -p platter-engine --test pattern_player; synthesised sounds, cargo test -p platter --bin platter effects_config; nothing listened to, see docs/behavior/pattern-player.md" },
 ]
 
 [[area]]
@@ -253,7 +253,7 @@ features = [
   { id = "learn-mode", name = "Learn mode", milestone = "M3", status = "done", evidence = "cargo test -p platter --bin platter manager; no real MIDI controller tried yet, see ROADMAP.md" },
   { id = "mapping-import-export", name = "Import and export of mappings", milestone = "M3", status = "done", evidence = "cargo test -p platter --bin platter manager; cargo test -p platter-ui-egui --test panels; one mapping per file, see docs/behavior/controllers.md" },
   { id = "midi-mappings", name = "Mappings for third-party MIDI controllers as data files", milestone = "M3", status = "in_progress" },
-  { id = "hid-controllers", name = "HID controllers with a public or community-documented protocol", milestone = "M5", status = "in_progress" },
+  { id = "hid-controllers", name = "HID controllers with a public or community-documented protocol", milestone = "M5", status = "done", evidence = "cargo test -p platter-control --test hid; cargo test -p platter-control --test lights; cargo test -p platter --bin platter; mappings are written by hand from a public description and no real HID controller was tried yet, see docs/behavior/hid-controllers.md" },
 ]
 
 [[area]]
@@ -286,8 +286,8 @@ features = [
   { id = "input-routing", name = "Input routing", milestone = "M5", status = "done", evidence = "cargo test -p platter-engine --test live_input; cargo test -p platter-ui-egui --test settings_input; cargo test -p platter --bins config; on the Input page, single inputs and pairs, for the decks, the auxiliary input, the recorders and the FX Send, not tried with a real device, see docs/behavior/live-input.md" },
   { id = "external-sync", name = "External sync", milestone = "M5", status = "done", evidence = "cargo test -p platter-ui-egui --test settings_sync; cargo test -p platter --bins config; the Sync page: MIDI clock out and in, no Link, see docs/behavior/midi-clock.md" },
   { id = "timecode", name = "Timecode", milestone = "later", status = "planned" },
-  { id = "remix", name = "Remix decks", milestone = "M5", status = "planned" },
-  { id = "broadcasting", name = "Broadcasting", milestone = "M5", status = "planned" },
+  { id = "remix", name = "Remix decks", milestone = "M5", status = "done", evidence = "cargo test -p platter-ui-egui --test panels; cargo test -p platter --bins; the Remix Decks page: one-shots at once, autogain on loading and auto-save of sets, see docs/behavior/remix-deck.md" },
+  { id = "broadcasting", name = "Broadcasting", milestone = "M5", status = "in_progress" },
 ]
 
 [[area]]

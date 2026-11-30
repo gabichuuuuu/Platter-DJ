@@ -22,6 +22,7 @@ mod paint;
 mod panels;
 pub mod played;
 pub mod sample;
+pub mod set_files;
 pub mod shell;
 pub mod theme;
 pub mod tokens;

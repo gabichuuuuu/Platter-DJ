@@ -48,6 +48,10 @@ pub enum LibraryError {
     PathTaken,
     /// A colour or a rating outside its range.
     OutOfRange,
+    NoSuchSet,
+    /// A cell of a remix set outside the grid, twice in one set, or with a tempo or a gain
+    /// that is not a number.
+    InvalidCell,
     /// The folder to import does not exist, is not a folder or cannot be read.
     NotAFolder(std::io::Error),
 }
@@ -80,6 +84,10 @@ impl fmt::Display for LibraryError {
             Self::Cycle => formatter.write_str("a folder cannot go inside itself"),
             Self::PathTaken => formatter.write_str("another track already has that path"),
             Self::OutOfRange => formatter.write_str("a colour or a rating out of its range"),
+            Self::NoSuchSet => formatter.write_str("no such remix set"),
+            Self::InvalidCell => formatter.write_str(
+                "a cell of a remix set is outside the grid, given twice or not a number",
+            ),
             Self::NotAFolder(error) => write!(formatter, "the folder cannot be read: {error}"),
         }
     }
