@@ -37,34 +37,51 @@ pub struct Laid {
 /// Lays out one line of text. In a tabular style every digit sits centred in a slot as
 /// wide as the widest digit, so a value that changes keeps its width: egui cannot switch on
 /// the tabular figures of the font, and `docs/design/DESIGN.md` names this as the fallback.
+/// The plus and minus signs share one slot too, and `format::NO_SIGN` fills it invisibly.
 pub fn lay(painter: &Painter, theme: &Theme, text: &str, style: TextStyle, color: Color32) -> Laid {
     let format = format(theme, style, color);
     if !style.tabular || !text.bytes().any(|byte| byte.is_ascii_digit()) {
-        let job = LayoutJob::single_section(text.to_owned(), format);
+        let text = text.replace(crate::format::NO_SIGN, " ");
+        let job = LayoutJob::single_section(text, format);
         let galley = painter.layout_job(job);
         let size = Vec2::new(galley.size().x, style.line_height);
         return Laid { galley, size };
     }
     let font = theme.font(style);
-    let widths: Vec<f32> = painter.fonts_mut(|fonts| {
-        ('0'..='9')
+    let (widths, plus, minus) = painter.fonts_mut(|fonts| {
+        let widths: Vec<f32> = ('0'..='9')
             .map(|digit| fonts.glyph_width(&font, digit))
-            .collect()
+            .collect();
+        (
+            widths,
+            fonts.glyph_width(&font, '+'),
+            fonts.glyph_width(&font, '-'),
+        )
     });
     let slot = widths.iter().copied().fold(0.0f32, f32::max);
+    let sign = plus.max(minus);
+    let hidden = TextFormat {
+        color: Color32::TRANSPARENT,
+        ..format.clone()
+    };
     let mut job = LayoutJob::default();
-    // Padding owed by the previous digit, placed before whatever follows it.
+    // Padding owed by the previous character, placed before whatever follows it.
     let mut owed = 0.0;
     let mut buffer = [0u8; 4];
     for character in text.chars() {
-        let pad = character
-            .to_digit(10)
-            .map_or(0.0, |digit| (slot - widths[digit as usize]) / 2.0);
-        job.append(
-            character.encode_utf8(&mut buffer),
-            owed + pad,
-            format.clone(),
-        );
+        let (shown, pad, section) = match character {
+            '+' => ('+', (sign - plus) / 2.0, &format),
+            '-' => ('-', (sign - minus) / 2.0, &format),
+            crate::format::NO_SIGN => ('+', (sign - plus) / 2.0, &hidden),
+            _ => (
+                character,
+                character
+                    .to_digit(10)
+                    .map_or(0.0, |digit| (slot - widths[digit as usize]) / 2.0),
+                &format,
+            ),
+        };
+        job.append(shown.encode_utf8(&mut buffer), owed + pad, section.clone());
         owed = pad;
     }
     let galley = painter.layout_job(job);
@@ -259,5 +276,29 @@ mod tests {
         );
         assert!(fitted <= row * 2.5, "{fitted} > {}", row * 2.5);
         assert!(fitted >= row * 2.0, "two whole rows should still be shown");
+    }
+
+    #[test]
+    fn a_signed_readout_keeps_its_width_when_it_crosses_zero() {
+        let theme = Theme::load().unwrap();
+        let ctx = egui::Context::default();
+        theme.install(&ctx);
+        let style = theme.tokens.text.readout;
+        let readings = [-0.001, 0.0, 0.001, 0.025].map(crate::format::signed_percent);
+        let mut widths = Vec::new();
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                widths = readings
+                    .iter()
+                    .map(|reading| text_width(ui.painter(), &theme, &format!("{reading}%"), style))
+                    .collect();
+            });
+            output.textures_delta.clear();
+        }
+        // Kerning and rounding leave a fraction of a pixel, as between two readings that only
+        // differ in digits; a missing sign would cost a whole slot.
+        for width in &widths {
+            assert!((width - widths[0]).abs() < 0.5, "{readings:?}: {widths:?}");
+        }
     }
 }

@@ -1906,6 +1906,33 @@ fn readouts_keep_their_width_while_their_digits_change() {
     assert!((first - second).abs() < 0.01, "{first} and {second}");
 }
 
+#[test]
+fn the_header_indicators_keep_their_place_when_a_reading_gains_a_digit() {
+    use platter_ui_egui::model::AudioState;
+    let dropouts_at = |latency_ms: f64, load: f32| {
+        let mut scene = sample::playing();
+        let AudioState::Running(stream) = &mut scene.audio.state else {
+            panic!("the playing scene has a running stream");
+        };
+        stream.latency_ms = latency_ms;
+        stream.load = load;
+        let state = State {
+            name: "header",
+            scene: Box::new(scene),
+            ..state_named("main")
+        };
+        Stage::new(&state)
+            .controls()
+            .into_iter()
+            .find(|control| control.command == "audio.dropouts.reset")
+            .unwrap()
+            .rect
+    };
+    let first = dropouts_at(9.9, 0.09);
+    assert_eq!(first, dropouts_at(10.0, 0.10));
+    assert_eq!(first, dropouts_at(99.9, 1.0));
+}
+
 /// A file dropped onto the window, as the platform hands it over.
 #[derive(Debug)]
 struct Dropped(PathBuf);
