@@ -1,4 +1,4 @@
-# 0047. Desk templates
+# 0053. Desk templates
 
 Status: proposed. The milestone is the maintainer's choice.
 
