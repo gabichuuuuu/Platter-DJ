@@ -9,17 +9,22 @@ use std::path::PathBuf;
 use egui::{
     Align2, Color32, CornerRadius, Id, Key, Pos2, Rect, Role, Sense, StrokeKind, WidgetInfo,
 };
-use platter_core::DeckId;
-use platter_engine::{CellId, CellInfo, CellMode, Command, REMIX_QUANTIZE_BEATS, RemixSnapshot};
+use platter_core::{Bpm, DeckId};
+use platter_engine::{
+    CellId, CellInfo, CellMode, Command, MAX_CELL_GRID_MS, MAX_CELL_PITCH, REMIX_QUANTIZE_BEATS,
+    RemixSnapshot,
+};
 
-use crate::command::AppCommand;
+use crate::command::{Action, AppCommand};
 use crate::cx::{ControlKind, Cx, id};
 use crate::format;
+use crate::icons::Glyph;
 use crate::model::View;
 use crate::paint;
 use crate::panels::waveform::{deck_bands, deck_color};
-use crate::shell::ViewState;
+use crate::shell::{RemixSetShown, ViewState};
 use crate::widgets::choice::{self, Choice, SelectSpec};
+use crate::widgets::field::{self, Finish};
 use crate::widgets::key::{self, KeySpec, Press};
 use crate::widgets::menu::{self, Item};
 use crate::widgets::value::{self, Steps, ValueSpec};
@@ -34,13 +39,24 @@ const PAGE_KEY: f32 = 24.0;
 const KEY_HEIGHT: f32 = 18.0;
 /// The keys of a slot over its volume bar.
 const BAR_HEIGHT: f32 = 10.0;
-const STRIP_HEIGHT: f32 = KEY_HEIGHT + 2.0 + BAR_HEIGHT;
+/// Two rows of keys, the second ending in the filter bar, and the volume bar under them.
+const STRIP_HEIGHT: f32 = 2.0 * KEY_HEIGHT + 2.0 * 2.0 + BAR_HEIGHT;
 const STRIP_KEY: f32 = 20.0;
 const MAX_CELL_HEIGHT: f32 = 44.0;
+/// Milliseconds the grid of a cell moves by from its menu. The manual gives no step; 10 ms is
+/// finer than a sixteenth at any tempo a DJ plays.
+const GRID_STEP_MS: f64 = 10.0;
+/// Beats per minute the tempo of a cell moves by from its menu. The manual gives the tempo minor
+/// steps and no size. A tempo a tenth off drifts less than a sixteenth in 64 bars at 125 BPM
+/// (0.1 / 125 x 256 beats = 0.2 beat), and a menu cannot offer the hundredths a typed value would.
+const TEMPO_STEP_BPM: f64 = 0.1;
 const BADGE: f32 = 22.0;
 const TITLE_HEIGHT: f32 = 18.0;
 const TAG_WIDTH: f32 = 46.0;
 const TEMPO_WIDTH: f32 = 72.0;
+const SET_KEY: f32 = 44.0;
+const LOAD_WIDTH: f32 = 120.0;
+const NAME_WIDTH: f32 = 168.0;
 
 /// The size of the deck the face fills: its padding and the height of its header.
 pub struct Frame {
@@ -67,6 +83,7 @@ pub fn deck(
         Rect::from_min_size(inner.min, egui::vec2(inner.width(), frame.header)),
         deck,
         view,
+        state,
     );
     let grid = Rect::from_min_max(
         egui::pos2(inner.left(), inner.top() + frame.header + frame.padding),
@@ -92,12 +109,37 @@ pub fn deck(
     }
 }
 
-/// The badge, the title with its tag and the tempo of the master clock the deck follows.
-fn header(cx: &mut Cx<'_>, rect: Rect, deck: DeckId, view: &View<'_>) {
+/// The badge, the title with its tag, the keys of the sets and the tempo of the master clock
+/// the deck follows. The title is the set the deck last saved or loaded.
+fn header(cx: &mut Cx<'_>, rect: Rect, deck: DeckId, view: &View<'_>, state: &ViewState) {
     let theme = cx.theme;
     let texts = cx.texts;
     let tokens = &theme.tokens;
     let color = &tokens.color;
+    let sets = view
+        .browser
+        .collection
+        .as_ref()
+        .map(|collection| collection.remix_sets.as_slice())
+        .unwrap_or_default();
+    let shown = state.remix_set[deck.index()].as_ref();
+    let current = shown.and_then(|shown| {
+        sets.iter().position(|set| match shown {
+            RemixSetShown::Id(id) => set.id == *id,
+            RemixSetShown::Name(name) => set.name.to_lowercase() == name.to_lowercase(),
+        })
+    });
+    let set_name = current
+        .and_then(|index| sets.get(index))
+        .map(|set| set.name.as_str());
+    let tempo_left = rect.right() - TEMPO_WIDTH;
+    let sets_left = set_keys(
+        cx,
+        egui::pos2(tempo_left - tokens.space.s4, rect.top()),
+        deck,
+        (sets, current),
+        naming_open(cx, deck, state).then(|| set_name.unwrap_or_default()),
+    );
     let painter = cx.painter();
     let badge = Rect::from_min_size(rect.min, egui::vec2(BADGE, BADGE));
     paint::badge(
@@ -109,9 +151,10 @@ fn header(cx: &mut Cx<'_>, rect: Rect, deck: DeckId, view: &View<'_>) {
     );
     let tempo = Rect::from_min_max(egui::pos2(rect.right() - TEMPO_WIDTH, rect.top()), rect.max);
     let left = badge.right() + tokens.space.s4;
-    let title = texts.get("remix.title");
+    let title = set_name.unwrap_or_else(|| texts.get("remix.title"));
     let width = paint::text_width(painter, theme, title, tokens.text.title)
-        .min(tempo.left() - left - TAG_WIDTH - 2.0 * tokens.space.s3);
+        .min(sets_left - left - TAG_WIDTH - 2.0 * tokens.space.s3)
+        .max(0.0);
     let title_rect = Rect::from_min_size(
         egui::pos2(left, rect.top()),
         egui::vec2(width, TITLE_HEIGHT),
@@ -150,6 +193,145 @@ fn header(cx: &mut Cx<'_>, rect: Rect, deck: DeckId, view: &View<'_>) {
         tokens.text.readout,
         color.text_secondary,
     );
+}
+
+fn dismissed_id(deck: DeckId) -> Id {
+    id(("remix-set-name-dismissed", deck.index()))
+}
+
+fn opened_id(deck: DeckId) -> Id {
+    id(("remix-set-name-opened", deck.index()))
+}
+
+/// The count of openings the field of the set of `deck` showed for, as the header keeps it.
+fn state_opened(cx: &Cx<'_>, deck: DeckId) -> u32 {
+    cx.ui
+        .ctx()
+        .data(|data| data.get_temp::<u32>(opened_id(deck)))
+        .unwrap_or(0)
+}
+
+/// The field that names the set is open: opened since a save closed it, and not dismissed
+/// since it was last opened.
+fn naming_open(cx: &Cx<'_>, deck: DeckId, state: &ViewState) -> bool {
+    let (opened, saved) = state.remix_naming[deck.index()];
+    cx.ui
+        .ctx()
+        .data_mut(|data| data.insert_temp(opened_id(deck), opened));
+    let dismissed = cx
+        .ui
+        .ctx()
+        .data(|data| data.get_temp::<u32>(dismissed_id(deck)))
+        .unwrap_or(0);
+    opened != saved && opened != dismissed
+}
+
+/// The list of the sets to load and the key that saves the set, ending at `right`, or the
+/// field that names the set while it is open; returns where they start.
+/// `docs/behavior/remix-deck.md`, *Remix sets*.
+fn set_keys(
+    cx: &mut Cx<'_>,
+    right: Pos2,
+    deck: DeckId,
+    (sets, current): (&[crate::model::RemixSetRow], Option<usize>),
+    naming: Option<&str>,
+) -> f32 {
+    let texts = cx.texts;
+    let tokens = &cx.theme.tokens;
+    let letter = deck.letter().to_string();
+    if let Some(initial) = naming {
+        let rect = Rect::from_min_size(
+            egui::pos2(right.x - NAME_WIDTH, right.y),
+            egui::vec2(NAME_WIDTH, KEY_HEIGHT),
+        );
+        let placeholder = texts.get("remix.set_name");
+        match field::name(
+            cx,
+            rect,
+            id(("remix-set-name", deck.index())),
+            initial,
+            placeholder,
+            "remix.set.save",
+        ) {
+            Some(Finish::Confirm(name)) => cx.out.emit(AppCommand::RemixSetSave { deck, name }),
+            Some(Finish::Cancel) => {
+                let opened = state_opened(cx, deck);
+                cx.ui
+                    .ctx()
+                    .data_mut(|data| data.insert_temp(dismissed_id(deck), opened));
+            }
+            None => {}
+        }
+        return rect.left();
+    }
+    let save_label = texts.get("remix.save_set");
+    let save_width = key::width_for(cx, save_label, SET_KEY);
+    let save = Rect::from_min_size(
+        egui::pos2(right.x - save_width, right.y),
+        egui::vec2(save_width, KEY_HEIGHT),
+    );
+    let save_name = texts.format("remix.save_set_name", &[("deck", &letter)]);
+    let mut spec = KeySpec::text(save_label);
+    spec.name = &save_name;
+    spec.text = Some(tokens.text.label);
+    key::key(
+        cx,
+        save,
+        id(("remix-save-set", deck.index())),
+        spec,
+        Press::Click(AppCommand::RemixSetName { deck }.into()),
+    );
+    if sets.is_empty() {
+        return save.left();
+    }
+    let load = Rect::from_min_size(
+        egui::pos2(save.left() - tokens.space.s2 - LOAD_WIDTH, right.y),
+        egui::vec2(LOAD_WIDTH, KEY_HEIGHT),
+    );
+    let choices: Vec<Choice<'_>> = sets
+        .iter()
+        .map(|set| Choice {
+            label: &set.name,
+            enabled: true,
+        })
+        .collect();
+    let ids: Vec<_> = sets.iter().map(|set| set.id).collect();
+    let load_name = texts.format("remix.load_set_name", &[("deck", &letter)]);
+    choice::small_select(
+        cx,
+        load,
+        id(("remix-load-set", deck.index())),
+        SelectSpec {
+            name: &load_name,
+            choices: &choices,
+            current,
+            enabled: true,
+        },
+        move |index| -> Action {
+            match ids.get(index).or(ids.last()) {
+                Some(set) => AppCommand::RemixSetLoad { deck, set: *set }.into(),
+                None => AppCommand::RemixSetName { deck }.into(),
+            }
+        },
+    );
+    // `Set` before the list, as `Quantize` before its own.
+    let label = texts.get("remix.load_set");
+    let painter = cx.painter();
+    let label_width = paint::text_width(painter, cx.theme, label, tokens.text.label);
+    let label_left = load.left() - tokens.space.s3 - label_width;
+    paint::text(
+        painter,
+        cx.theme,
+        Rect::from_min_size(
+            egui::pos2(label_left, right.y),
+            egui::vec2(label_width, KEY_HEIGHT),
+        ),
+        Align2::LEFT_CENTER,
+        label,
+        tokens.text.label,
+        tokens.color.text_secondary,
+    );
+    label_left
 }
 
 /// `Quantize` with its list, then the four page keys at the right.
@@ -521,7 +703,7 @@ fn drop_on_cell(cx: &mut Cx<'_>, rect: Rect, deck: DeckId, at: CellId, key_id: I
 }
 
 /// The context menu of a cell: its mode, latch or gate, reverse, the captures from the other
-/// decks and Clear. An empty cell offers the captures only.
+/// decks and from the loop recorder, and Clear. An empty cell offers the captures only.
 fn cell_menu(
     cx: &mut Cx<'_>,
     response: &egui::Response,
@@ -565,6 +747,32 @@ fn cell_menu(
             (from, texts.format("remix.capture", &[("deck", &letter)]))
         })
         .collect();
+    // A semitone up and down, within the range; heard with the key lock of the slot on.
+    let pitches: Vec<(f64, String)> = info
+        .map(|info| {
+            [(1.0, "remix.pitch_up"), (-1.0, "remix.pitch_down")]
+                .into_iter()
+                .map(|(step, key)| (info.pitch + step, key))
+                .filter(|(to, _)| to.abs() <= MAX_CELL_PITCH)
+                .map(|(to, key)| (to, texts.format(key, &[("pitch", &format!("{to:+}"))])))
+                .collect()
+        })
+        .unwrap_or_default();
+    // The first beat of the sample a step earlier or later, within the range.
+    let grids: Vec<(f64, String)> = info
+        .map(|info| {
+            [
+                (-GRID_STEP_MS, "remix.grid_left"),
+                (GRID_STEP_MS, "remix.grid_right"),
+            ]
+            .into_iter()
+            .map(|(step, key)| ((info.grid_ms + step).round(), key))
+            .filter(|(to, _)| to.abs() <= MAX_CELL_GRID_MS)
+            .map(|(to, key)| (to, texts.format(key, &[("ms", &format!("{to:+}"))])))
+            .collect()
+        })
+        .unwrap_or_default();
+    let tempos = info.map(|info| tempos(info, texts)).unwrap_or_default();
     let mut items: Vec<Item<'_>> = Vec::new();
     if let Some(info) = info {
         let (mode, mode_label) = match info.mode {
@@ -598,6 +806,39 @@ fn cell_menu(
             }),
             action: Some(Command::RemixCellReverseToggle { deck, at }.into()),
         });
+        for (semitones, label) in &pitches {
+            items.push(Item {
+                label,
+                action: Some(
+                    Command::RemixCellPitchSet {
+                        deck,
+                        at,
+                        semitones: *semitones,
+                    }
+                    .into(),
+                ),
+            });
+        }
+        for (ms, label) in &grids {
+            items.push(Item {
+                label,
+                action: Some(Command::RemixCellGridSet { deck, at, ms: *ms }.into()),
+            });
+        }
+        for (bpm, label) in &tempos {
+            let command = match bpm {
+                Some(bpm) => Command::RemixCellBpmSet {
+                    deck,
+                    at,
+                    bpm: *bpm,
+                },
+                None => Command::RemixCellBpmClear { deck, at },
+            };
+            items.push(Item {
+                label,
+                action: Some(command.into()),
+            });
+        }
     }
     items.extend(captures.iter().map(|(from, label)| {
         Item {
@@ -612,6 +853,10 @@ fn cell_menu(
             ),
         }
     }));
+    items.push(Item {
+        label: texts.get("remix.capture_recorder"),
+        action: Some(Command::RemixCellCaptureRecorder { deck, at }.into()),
+    });
     if info.is_some() {
         items.push(Item {
             label: texts.get("remix.clear"),
@@ -631,7 +876,31 @@ fn cell_menu(
     }
 }
 
-/// Mute, punch and Stop, with the volume bar of the slot under them.
+/// The tempo of a cell a step faster and slower, within the range, and its own speed; a cell
+/// that plays at its own speed has no tempo to step from.
+fn tempos(info: &CellInfo, texts: &crate::i18n::Texts) -> Vec<(Option<Bpm>, String)> {
+    let Some(bpm) = info.bpm else {
+        return Vec::new();
+    };
+    let mut tempos: Vec<(Option<Bpm>, String)> = [
+        (TEMPO_STEP_BPM, "remix.tempo_up"),
+        (-TEMPO_STEP_BPM, "remix.tempo_down"),
+    ]
+    .into_iter()
+    .filter_map(|(step, key)| {
+        let to = Bpm::new(((bpm.value() + step) * 100.0).round() / 100.0).ok()?;
+        Some((
+            Some(to),
+            texts.format(key, &[("bpm", &format::bpm(to.value()))]),
+        ))
+    })
+    .collect();
+    tempos.push((None, texts.get("remix.own_speed").to_owned()));
+    tempos
+}
+
+/// Mute, punch and Stop; the effect send, the cue, key lock and the filter bar; the volume
+/// bar of the slot under them.
 fn strip(cx: &mut Cx<'_>, rect: Rect, deck: DeckId, remix: &RemixSnapshot, slot: usize) {
     let theme = cx.theme;
     let texts = cx.texts;
@@ -688,6 +957,58 @@ fn strip(cx: &mut Cx<'_>, rect: Rect, deck: DeckId, remix: &RemixSnapshot, slot:
         Press::Click(Command::RemixSlotStop { deck, slot }.into()),
     );
 
+    // The second row: the effect send and the cue, then the filter bar to the end.
+    let second = rect.top() + KEY_HEIGHT + 2.0;
+    let fx_name = texts.format("remix.fx_name", &values);
+    let mut spec =
+        KeySpec::text(texts.get("remix.fx")).lit(remix.fx_send[slot].then_some(color.text_primary));
+    spec.name = &fx_name;
+    spec.text = Some(tokens.text.label);
+    key::key(
+        cx,
+        Rect::from_min_size(
+            egui::pos2(rect.left(), second),
+            egui::vec2(STRIP_KEY, KEY_HEIGHT),
+        ),
+        id(("remix-fx", deck.index(), slot)),
+        spec,
+        Press::Click(Command::RemixSlotFxSendToggle { deck, slot }.into()),
+    );
+    let cue_name = texts.format("remix.cue_name", &values);
+    let spec = KeySpec::icon(Glyph::Headphones, 12.0, &cue_name)
+        .lit(remix.cue[slot].then_some(color.text_primary));
+    key::key(
+        cx,
+        Rect::from_min_size(
+            egui::pos2(rect.left() + STRIP_KEY + gap, second),
+            egui::vec2(STRIP_KEY, KEY_HEIGHT),
+        ),
+        id(("remix-cue", deck.index(), slot)),
+        spec,
+        Press::Click(Command::RemixSlotCueToggle { deck, slot }.into()),
+    );
+    let lock_name = texts.format("remix.key_lock_name", &values);
+    let spec = KeySpec::icon(Glyph::Lock, 12.0, &lock_name)
+        .lit(remix.key_lock[slot].then_some(color.text_primary));
+    key::key(
+        cx,
+        Rect::from_min_size(
+            egui::pos2(rect.left() + 2.0 * (STRIP_KEY + gap), second),
+            egui::vec2(STRIP_KEY, KEY_HEIGHT),
+        ),
+        id(("remix-key-lock", deck.index(), slot)),
+        spec,
+        Press::Click(Command::RemixSlotKeyLockToggle { deck, slot }.into()),
+    );
+    let filter_area = Rect::from_min_max(
+        egui::pos2(
+            rect.left() + 3.0 * (STRIP_KEY + gap) + gap,
+            second + (KEY_HEIGHT - BAR_HEIGHT) / 2.0,
+        ),
+        egui::pos2(rect.right(), second + (KEY_HEIGHT + BAR_HEIGHT) / 2.0),
+    );
+    filter_bar(cx, filter_area, deck, remix, slot);
+
     let bar_area = Rect::from_min_max(
         egui::pos2(rect.left(), rect.bottom() - BAR_HEIGHT),
         rect.max,
@@ -726,6 +1047,63 @@ fn strip(cx: &mut Cx<'_>, rect: Rect, deck: DeckId, remix: &RemixSnapshot, slot:
         color.text_primary
     };
     painter.rect_filled(fill, CornerRadius::ZERO, ink);
+    if response.has_focus() {
+        paint::focus_ring(painter, theme, bar.expand(3.0), tokens.radius.sm);
+    }
+}
+
+/// The filter of a slot as a bar: the middle is off, the fill runs from the middle to the left
+/// for the low-pass and to the right for the high-pass.
+fn filter_bar(cx: &mut Cx<'_>, area: Rect, deck: DeckId, remix: &RemixSnapshot, slot: usize) {
+    let theme = cx.theme;
+    let texts = cx.texts;
+    let tokens = &theme.tokens;
+    let color = &tokens.color;
+    let number = (slot + 1).to_string();
+    let name = texts.format("remix.filter_name", &[("slot", number.as_str())]);
+    let filter = remix.filter[slot].clamp(-1.0, 1.0);
+    let response = value::level_bar(
+        cx,
+        area,
+        id(("remix-filter", deck.index(), slot)),
+        ValueSpec {
+            name: &name,
+            position: (filter + 1.0) / 2.0,
+            default: 0.5,
+            steps: Steps::PERCENT,
+            enabled: true,
+        },
+        move |position| {
+            Command::RemixSlotFilterSet {
+                deck,
+                slot,
+                position: position * 2.0 - 1.0,
+            }
+            .into()
+        },
+    );
+    let bar = Rect::from_center_size(area.center(), egui::vec2(area.width(), 4.0));
+    let painter = cx.painter();
+    painter.rect(
+        bar,
+        CornerRadius::ZERO,
+        color.bg_app,
+        paint::hairline(theme, color.line_key),
+        StrokeKind::Inside,
+    );
+    let middle = bar.center().x;
+    let reach = (bar.width() / 2.0 - 1.0) * filter as f32;
+    let fill = Rect::from_min_max(
+        egui::pos2(middle.min(middle + reach), bar.top() + 1.0),
+        egui::pos2(middle.max(middle + reach), bar.bottom() - 1.0),
+    );
+    painter.rect_filled(fill, CornerRadius::ZERO, color.text_primary);
+    // The middle, where the filter is off.
+    painter.rect_filled(
+        Rect::from_center_size(egui::pos2(middle, bar.center().y), egui::vec2(1.0, 6.0)),
+        CornerRadius::ZERO,
+        color.line_control,
+    );
     if response.has_focus() {
         paint::focus_ring(painter, theme, bar.expand(3.0), tokens.radius.sm);
     }

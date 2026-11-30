@@ -8,6 +8,7 @@
 //! commands and checks when it reads a mapping.
 
 mod file;
+mod lights;
 mod message;
 
 use std::collections::BTreeMap;
@@ -16,6 +17,9 @@ use std::collections::BTreeMap;
 pub const MAX_REPORT_BYTES: usize = 1024;
 
 pub use file::{BindingProblem, MAX_BINDINGS, MAX_FILE_BYTES, MappingError};
+pub use lights::{
+    HidReport, Light, LightProblem, LightSource, LightState, MAX_HID_REPORTS, MAX_LIGHTS,
+};
 pub use message::Message;
 
 /// Modifiers of one mapping.
@@ -146,11 +150,33 @@ struct Binding {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Mapping {
     bindings: Vec<Binding>,
+    /// The output reports of a HID device and the lights in them.
+    reports: Vec<HidReport>,
+    lights: Vec<Light>,
 }
 
 impl Mapping {
     pub fn parse(source: &str) -> Result<Self, MappingError> {
-        file::parse(source).map(|bindings| Self { bindings })
+        let root = file::read_root(source)?;
+        let bindings = file::parse(&root)?;
+        let (reports, lights) = lights::parse(&root)?;
+        Ok(Self {
+            bindings,
+            reports,
+            lights,
+        })
+    }
+
+    /// The lights of the mapping, in the order of the file.
+    pub fn lights(&self) -> &[Light] {
+        &self.lights
+    }
+
+    /// Each output report the mapping declares, its ID first and then its bytes, with the
+    /// lights that `lit` says are on set and the others clear. A report without lights is
+    /// all zeros.
+    pub fn hid_output(&self, lit: impl Fn(&LightSource) -> bool) -> Vec<Vec<u8>> {
+        lights::reports(&self.reports, &self.lights, lit)
     }
 
     pub fn len(&self) -> usize {

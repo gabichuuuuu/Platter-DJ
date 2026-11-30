@@ -16,7 +16,7 @@ use super::clock::{Candidate, Clock};
 use super::deck::DeckPlayer;
 use super::effects::Effects;
 use super::input::{InputReader, InputSource};
-use super::loop_recorder::{LoopRecorder, LoopSource};
+use super::loop_recorder::{LoopCopy, LoopRecorder, LoopSource};
 use super::metronome::Metronome;
 use super::midi_clock::MidiClock;
 use super::preview::PreviewPlayer;
@@ -97,6 +97,8 @@ pub struct Processor {
     pair_limiters: [Limiter; 2],
     effects: Effects,
     recorder: Tap,
+    /// The master on its way to the broadcast: `docs/behavior/broadcasting.md`.
+    broadcast: Tap,
     /// Boxed with its two buffers, so the processor stays small.
     loop_recorder: Box<LoopRecorder>,
     input: Box<InputReader>,
@@ -159,6 +161,7 @@ impl Processor {
             pair_limiters: [Limiter::new(rate), Limiter::new(rate)],
             effects: Effects::new(rate),
             recorder: Tap::new(queues.recorded),
+            broadcast: Tap::new(queues.broadcast),
             loop_recorder: Box::new(LoopRecorder::new(rate)),
             input: Box::new(InputReader::new(rate, queues.input)),
             routes: [None; InputTarget::ALL.len()],
@@ -179,6 +182,8 @@ impl Processor {
         self.shared.block_frame.set(self.midi_clock.frame());
         self.take_commands();
         self.loop_recorder.prepare();
+        let ended = self.loop_recorder.take_copy();
+        self.retire_copy(ended);
         self.clock.choose(self.candidates());
         if channels == 0 {
             output.fill(0.0);
@@ -271,10 +276,14 @@ impl Processor {
             RtCommand::RemixSettings { deck, at, settings } => {
                 self.channels[deck.index()].grid.set_settings(at, settings);
             }
-            RtCommand::RemixTrigger { deck, at } => {
+            RtCommand::RemixTrigger {
+                deck,
+                at,
+                quantized,
+            } => {
                 let beat = self.beat;
                 let grid = &mut self.channels[deck.index()].grid;
-                grid.trigger(at, beat, &mut self.retired);
+                grid.trigger(at, beat, quantized, &mut self.retired);
             }
             RtCommand::RemixRelease { deck, at } => {
                 let grid = &mut self.channels[deck.index()].grid;
@@ -292,6 +301,30 @@ impl Processor {
             }
             RtCommand::RemixMute { deck, slot, on } => {
                 self.channels[deck.index()].grid.set_mute(slot, on);
+            }
+            RtCommand::RemixFilter {
+                deck,
+                slot,
+                position,
+            } => {
+                self.channels[deck.index()].grid.set_filter(slot, position);
+            }
+            RtCommand::RemixFxSend { deck, slot, on } => {
+                self.channels[deck.index()].grid.set_send(slot, on);
+            }
+            RtCommand::RemixCue { deck, slot, on } => {
+                self.channels[deck.index()].grid.set_cue(slot, on);
+            }
+            RtCommand::RemixKeyLock { deck, slot, on } => {
+                self.channels[deck.index()].grid.set_key_lock(slot, on);
+            }
+            RtCommand::RemixStretch {
+                deck,
+                slot,
+                stretch,
+            } => {
+                let grid = &mut self.channels[deck.index()].grid;
+                grid.set_stretch(slot, stretch, &mut self.retired);
             }
             RtCommand::RemixQuantize { deck, beats } => {
                 self.channels[deck.index()].grid.set_quantize(beats);
@@ -352,15 +385,26 @@ impl Processor {
                 }
             }
             RtCommand::Record { on, recording } => self.recorder.set(on, recording),
+            RtCommand::Broadcast { on, number } => self.broadcast.set(on, number),
             RtCommand::RecorderSource { external } => self.recorder_external = external,
             RtCommand::LoopRecord => {
                 let bpm = self.clock.pulse().bpm;
                 self.loop_recorder.record(bpm);
+                let ended = self.loop_recorder.take_copy();
+                self.retire_copy(ended);
+            }
+            RtCommand::LoopCapture { copy } => {
+                let back = self.loop_recorder.capture(copy);
+                self.retire_copy(back);
             }
             RtCommand::LoopPlay => self.loop_recorder.toggle_play(),
             RtCommand::LoopUndo => self.loop_recorder.undo(),
             RtCommand::LoopRedo => self.loop_recorder.redo(),
-            RtCommand::LoopDelete => self.loop_recorder.delete(),
+            RtCommand::LoopDelete => {
+                self.loop_recorder.delete();
+                let ended = self.loop_recorder.take_copy();
+                self.retire_copy(ended);
+            }
             RtCommand::LoopBars { bars } => self.loop_recorder.set_bars(bars),
             RtCommand::LoopSource { source } => self.loop_recorder.set_source(source),
             RtCommand::LoopDryWet { amount } => self.loop_recorder.set_dry_wet(amount),
@@ -425,6 +469,19 @@ impl Processor {
     fn is_live(&self, deck: DeckId) -> bool {
         let channel = &self.channels[deck.index()];
         channel.live.target() > 0.0 || channel.remix.target() > 0.0
+    }
+
+    /// Hands a copy of the loop recorder back to the control side, which turns it into a cell.
+    /// The queue is sized so that it cannot be full; if it ever were, the copy leaks rather
+    /// than be freed here.
+    fn retire_copy(&mut self, copy: Option<Box<LoopCopy>>) {
+        if let Some(copy) = copy
+            && let Err(rtrb::PushError::Full(item)) =
+                self.retired
+                    .push(Retired(None, None, None, Some(copy), None))
+        {
+            std::mem::forget(item);
+        }
     }
 
     fn apply_mixer(&mut self, command: RtCommand) {
@@ -586,13 +643,17 @@ impl Processor {
             let grid = channel.grid.next(beat, pulse.bpm, &mut self.retired);
             let remix = channel.remix.advance();
             if remix > 0.0 {
-                for ((sent, around), grid) in next.sent.iter_mut().zip(&mut next.around).zip(grid) {
-                    *sent = *sent * (1.0 - remix) + grid * remix;
-                    *around *= 1.0 - remix;
+                for side in 0..2 {
+                    next.sent[side] = next.sent[side] * (1.0 - remix) + grid.sent[side] * remix;
+                    next.around[side] =
+                        next.around[side] * (1.0 - remix) + grid.around[side] * remix;
                 }
             }
             let played = [0, 1].map(|side| next.sent[side] + next.around[side]);
-            let strip = channel.strip.process(next, stems, |stage, frame| {
+            // The slots of a remix deck that do not go through the effects take the path of
+            // the stems around them.
+            let around = stems || remix > 0.0;
+            let strip = channel.strip.process(next, around, |stage, frame| {
                 effects.process(deck, stage, frame, metered_outside)
             });
             before_faders[index] = strip.pre;
@@ -607,8 +668,11 @@ impl Processor {
             }
             if two_pairs {
                 let send = channel.pre_listen.advance();
-                pre_listened[0] += strip.pre[0] * send;
-                pre_listened[1] += strip.pre[1] * send;
+                // A cued slot joins the headphones before the strip of its channel, unless the
+                // channel is pre-listened: its strip already holds the slot.
+                let cued = remix * (1.0 - send);
+                pre_listened[0] += strip.pre[0] * send + grid.cued[0] * cued;
+                pre_listened[1] += strip.pre[1] * send + grid.cued[1] * cued;
             }
             let sent = |side: usize| {
                 // The effects of the insert point act whether the equaliser does or not.
@@ -662,6 +726,8 @@ impl Processor {
         } else {
             master
         });
+        // The broadcast always takes the internal mix: `docs/behavior/broadcasting.md`.
+        self.broadcast.feed(master);
         // The preview plays on, heard or not, so its position moves as it would.
         let preview = self.preview.next();
         // The pre-listened decks and the ticks wait as long as the master does, so a deck
@@ -815,6 +881,8 @@ impl Processor {
         self.shared.maximiser_gain.set(self.maximiser.gain());
         self.shared.recorded_frames.set(self.recorder.frames());
         self.shared.recorder_dropped.set(self.recorder.dropped());
+        self.shared.broadcast_frames.set(self.broadcast.frames());
+        self.shared.broadcast_dropped.set(self.broadcast.dropped());
         let looper = &self.loop_recorder;
         self.shared.loop_phase.set(u64::from(looper.phase().code()));
         self.shared.loop_progress.set(looper.progress());

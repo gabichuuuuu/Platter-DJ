@@ -16,7 +16,7 @@ use platter_core::{CueKind, DeckId, HotcueSlot, Stem};
 use platter_engine::{
     CellId, ClockMode, Command, DeckKind, EffectKind, LoopPhase, MixerMode, UnitMode,
 };
-use platter_library::{MAX_RULES, NodeId, SessionId};
+use platter_library::{MAX_RULES, NodeId, RemixSetId, SessionId};
 use platter_ui_egui::command::NewItem;
 use platter_ui_egui::command::{
     APP_SPECS, Action, AppCommand, DeckLayout, DeckPage, SettingsPage, WaveColour,
@@ -41,7 +41,8 @@ const CLOSE: char = '\u{27e7}';
 #[derive(Clone)]
 struct State {
     name: &'static str,
-    scene: Scene,
+    /// On the heap: the sixty states built at once would not fit on the stack of a test.
+    scene: Box<Scene>,
     page: Option<SettingsPage>,
     notices: [Option<DeckNotice>; 2],
     /// The page of the advanced panel each deck shows.
@@ -52,9 +53,11 @@ struct State {
     menu: Option<BrowserMenu>,
     /// The field of the tree that names a playlist or a folder.
     naming: Option<Naming>,
+    /// The field that names the set of this remix deck is open.
+    remix_naming: Option<DeckId>,
     /// How far the tree is scrolled, so the folders of the explorer below the library show.
     tree_scroll: f32,
-    /// How far the Mixer page of the preferences is scrolled.
+    /// How far the Mixer page, or the Broadcasting page, of the preferences is scrolled.
     page_scroll: f32,
     /// The maintenance of the collection is open, and asks before removing.
     maintenance: (bool, bool),
@@ -77,7 +80,7 @@ fn shown<T: Default>([a, b]: [T; 2]) -> [T; DeckId::COUNT] {
 fn states() -> Vec<State> {
     let state = |name, scene, page| State {
         name,
-        scene,
+        scene: Box::new(scene),
         page,
         notices: [None; 2],
         // Deck A, whose grid is not locked, shows the GRID page and deck B the MOVE page,
@@ -86,6 +89,7 @@ fn states() -> Vec<State> {
         mapping: [false; 2],
         menu: None,
         naming: None,
+        remix_naming: None,
         tree_scroll: 0.0,
         page_scroll: 0.0,
         maintenance: (false, false),
@@ -281,6 +285,16 @@ fn states() -> Vec<State> {
     let preparation = sample::in_layout(BuiltIn::Preparation);
     let browser_layout = sample::in_layout(BuiltIn::Browser);
     // The second of three personal layouts, active, which can move up and down.
+    // The second controller reads a HID device: its input shows the device. The system has
+    // no MIDI input, so the list offers two HID devices first.
+    let mut hid = sample::playing();
+    let manager = &mut hid.settings.controllers;
+    manager.inputs.clear();
+    manager
+        .hid_devices
+        .push("Second pad (HID 1234:abce, ff00:0001)".to_owned());
+    manager.controllers[1].input = manager.hid_devices[0].clone();
+    manager.selected = Some(1);
     let mut second = sample::playing();
     let first = second.settings.layouts.personal[0].clone();
     for name in ["Late set", "Closing"] {
@@ -303,6 +317,28 @@ fn states() -> Vec<State> {
     // A remix deck in each layout: deck D of four, deck B of two.
     let remix = state("remix-deck", sample::remix_deck(), None);
     let two_deck_remix = state("two-deck-remix", sample::two_deck_remix(), None);
+    // The field that names the set of deck B to save it.
+    let mut remix_naming = state("remix-naming", sample::two_deck_remix(), None);
+    remix_naming.remix_naming = Some(DeckId::B);
+    // The tree scrolled down to the remix sets, with the menu of one and the question before
+    // it is deleted.
+    let mut sets = state("remix-sets", sample::two_deck_remix(), None);
+    sets.tree_scroll = 8.0 * 27.0;
+    let mut set_menu = state("remix-set-menu", sample::two_deck_remix(), None);
+    set_menu.menu = Some(BrowserMenu {
+        target: MenuTarget::RemixSet(RemixSetId::new(1)),
+        at: egui::pos2(120.0, 660.0),
+    });
+    let mut sets_menu = state("remix-sets-menu", sample::two_deck_remix(), None);
+    sets_menu.menu = Some(BrowserMenu {
+        target: MenuTarget::RemixSets,
+        at: egui::pos2(120.0, 660.0),
+    });
+    let mut confirm_set = state("confirm-remix-set", sample::two_deck_remix(), None);
+    confirm_set.menu = Some(BrowserMenu {
+        target: MenuTarget::ConfirmRemixSetDelete(RemixSetId::new(1)),
+        at: egui::pos2(120.0, 660.0),
+    });
     // A live deck in each layout: deck C of four, deck A of two.
     let live = state("live-deck", sample::live_deck(), None);
     let two_deck_live = state("two-deck-live", sample::two_deck_live(), None);
@@ -390,6 +426,11 @@ fn states() -> Vec<State> {
         two_deck_stems,
         remix,
         two_deck_remix,
+        remix_naming,
+        sets,
+        set_menu,
+        sets_menu,
+        confirm_set,
         live,
         two_deck_live,
         stem_entry,
@@ -414,6 +455,11 @@ fn states() -> Vec<State> {
         state(
             "preferences-controllers",
             sample::playing(),
+            Some(SettingsPage::Controllers),
+        ),
+        state(
+            "preferences-controllers-hid",
+            hid,
             Some(SettingsPage::Controllers),
         ),
         state(
@@ -456,6 +502,24 @@ fn states() -> Vec<State> {
                 Some(SettingsPage::Mixer),
             )
         },
+        state(
+            "preferences-remix-decks",
+            sample::playing(),
+            Some(SettingsPage::RemixDecks),
+        ),
+        state(
+            "preferences-broadcasting",
+            sample::playing(),
+            Some(SettingsPage::Broadcasting),
+        ),
+        State {
+            page_scroll: f32::MAX,
+            ..state(
+                "preferences-broadcasting-end",
+                sample::playing(),
+                Some(SettingsPage::Broadcasting),
+            )
+        },
     ]
 }
 
@@ -484,8 +548,12 @@ impl Stage {
         shell.state.cue_map = shown(state.mapping);
         shell.state.browser.menu = state.menu;
         shell.state.browser.naming = state.naming;
+        if let Some(deck) = state.remix_naming {
+            shell.state.remix_naming[deck.index()] = (1, 0);
+        }
         shell.state.browser.tree_scroll = state.tree_scroll;
         shell.state.settings.page_scroll = state.page_scroll;
+        shell.state.settings.broadcast_scroll = state.page_scroll;
         (shell.state.maintenance, shell.state.remove_asked) = state.maintenance;
         shell.state.details_wanted = state.details;
         shell.state.rules_wanted = state.rules;
@@ -1437,8 +1505,28 @@ fn data_of(scene: &Scene) -> BTreeSet<String> {
     // The folder and the prefix of the recordings, as the Recording page shows them.
     data.insert(scene.settings.recording_folder.clone());
     data.insert(scene.settings.recording_prefix.clone());
+    // What the user typed on the Broadcasting page, and the dots of its password.
+    let broadcast = &scene.settings.broadcast;
+    data.extend(
+        [
+            &broadcast.host,
+            &broadcast.mount,
+            &broadcast.user,
+            &broadcast.name,
+            &broadcast.description,
+            &broadcast.genre,
+            &broadcast.url,
+        ]
+        .into_iter()
+        .cloned(),
+    );
+    data.insert("\u{2022}".repeat(8));
     // The MIDI outputs the Sync page offers for the clock.
     data.extend(scene.settings.clock_outputs.iter().cloned());
+    // The names of the remix sets of the library.
+    if let Some(collection) = &scene.browser.collection {
+        data.extend(collection.remix_sets.iter().map(|set| set.name.clone()));
+    }
     // The names of the samples in the cells of the remix decks.
     for deck in &scene.engine.decks {
         data.extend(
@@ -1869,7 +1957,7 @@ fn the_window_draws_with_decks_c_and_d_in_use_and_drops_only_onto_a_shown_deck()
     scene.engine.clock.master = Some(DeckId::C);
     let mut state = state_named("main");
     let shown_only = Stage::new(&state).controls().len();
-    state.scene = scene;
+    *state.scene = scene;
     let mut stage = Stage::new(&state);
     assert_eq!(
         stage.controls().len(),
@@ -2012,10 +2100,10 @@ fn the_general_page_chooses_four_decks() {
 }
 
 /// The effect row of the four-deck layout holds units 1 and 2, in group mode as the M4 screen
-/// draws them and in single mode; no control covers another, in either language.
-/// `docs/behavior/effects.md`.
+/// draws them, in single mode and in pattern mode; no control covers another, in either
+/// language. `docs/behavior/effects.md`, `docs/behavior/pattern-player.md`.
 #[test]
-fn the_effect_row_shows_both_units_in_either_mode_without_overlaps() {
+fn the_effect_row_shows_both_units_in_each_mode_without_overlaps() {
     for layout in ["four-decks", "main"] {
         effect_row_in(state_named(layout));
     }
@@ -2027,6 +2115,8 @@ fn effect_row_in(group: State) {
     unit.values.mode = UnitMode::Single;
     unit.single = Some(EffectKind::Delay);
     unit.values.single.controls = EffectKind::Delay.defaults();
+    let mut pattern = group.clone();
+    pattern.scene.engine.effects.units[0].values.mode = UnitMode::Pattern;
     let group_commands = [
         "fx.unit.mode.set",
         "fx.unit.dry_wet.set",
@@ -2041,7 +2131,22 @@ fn effect_row_in(group: State) {
         "fx.single.toggle",
         "fx.unit.reset",
     ];
-    for (state, commands) in [(group, &group_commands[..]), (single, &single_commands[..])] {
+    let pattern_commands = [
+        "fx.unit.mode.set",
+        "fx.pattern.play.toggle",
+        "fx.pattern.kit.set",
+        "fx.pattern.select",
+        "fx.pattern.step.toggle",
+        "fx.pattern.volume.set",
+        "fx.pattern.pitch.set",
+        "fx.pattern.decay.set",
+        "fx.pattern.duck.set",
+    ];
+    for (state, commands) in [
+        (group, &group_commands[..]),
+        (single, &single_commands[..]),
+        (pattern, &pattern_commands[..]),
+    ] {
         for language in Language::ALL {
             let stage = Stage::with_texts(&state, Texts::load(language).unwrap());
             let controls: Vec<Control> = stage
@@ -2070,6 +2175,46 @@ fn effect_row_in(group: State) {
             }
         }
     }
+}
+
+/// In pattern mode a step key toggles its own voice and step, and the pitch knob stands at its
+/// middle at 0 semitones and moves a semitone with each arrow. `docs/behavior/pattern-player.md`.
+#[test]
+fn the_pattern_controls_send_the_voice_the_step_and_whole_semitones() {
+    let mut state = state_named("four-decks");
+    state.scene.engine.effects.units[0].values.mode = UnitMode::Pattern;
+    let mut stage = Stage::new(&state);
+    let unit = platter_engine::FxUnit::ALL[0];
+    let steps: Vec<Control> = stage
+        .controls()
+        .into_iter()
+        .filter(|control| control.command == "fx.pattern.step.toggle")
+        .collect();
+    assert_eq!(steps.len(), 4 * 16);
+    // Drawn voice by voice, step by step: the second voice, its fifth step.
+    assert_eq!(
+        stage.click(steps[16 + 4].rect.center()),
+        vec![Action::Engine(Command::FxPatternStepToggle {
+            unit,
+            voice: 1,
+            step: 4,
+        })]
+    );
+    let pitch = stage
+        .controls()
+        .into_iter()
+        .find(|control| control.command == "fx.pattern.pitch.set")
+        .unwrap();
+    stage.click(pitch.rect.center());
+    let actions = stage.key(egui::Key::ArrowUp, Modifiers::NONE);
+    let semitones = actions.iter().find_map(|action| match action {
+        Action::Engine(Command::FxPatternPitchSet { semitones, .. }) => Some(*semitones),
+        _ => None,
+    });
+    let Some(semitones) = semitones else {
+        panic!("{actions:?}");
+    };
+    assert!((semitones - 1.0).abs() < 1e-9, "{semitones}");
 }
 
 /// The master column of the four-deck mixer has the Limiter key under the level knob and
@@ -2709,8 +2854,12 @@ fn a_remix_deck_shows_its_grid_in_the_place_of_the_track_controls() {
         for command in [
             "remix.slot.mute.toggle",
             "remix.slot.punch.toggle",
+            "remix.slot.keylock.toggle",
             "remix.slot.stop",
             "remix.slot.volume.set",
+            "remix.slot.fx_send.toggle",
+            "remix.slot.cue.toggle",
+            "remix.slot.filter.set",
         ] {
             let count = stage
                 .controls()
@@ -2765,6 +2914,54 @@ fn shift_and_a_press_on_the_cell_a_slot_plays_stop_the_slot() {
         })]
     );
     assert!(stage.pointer(centre, Some(false)).is_empty());
+}
+
+#[test]
+fn the_second_row_of_a_slot_sends_it_to_the_effects_and_the_headphones() {
+    let mut stage = Stage::new(&state_named("two-deck-remix"));
+    let first = |stage: &Stage, command: &str| {
+        stage
+            .controls()
+            .into_iter()
+            .find(|control| control.command == command)
+            .unwrap()
+            .rect
+            .center()
+    };
+    let fx = first(&stage, "remix.slot.fx_send.toggle");
+    assert_eq!(
+        stage.click(fx),
+        vec![Action::Engine(Command::RemixSlotFxSendToggle {
+            deck: DeckId::B,
+            slot: 0,
+        })]
+    );
+    let cue = first(&stage, "remix.slot.cue.toggle");
+    assert_eq!(
+        stage.click(cue),
+        vec![Action::Engine(Command::RemixSlotCueToggle {
+            deck: DeckId::B,
+            slot: 0,
+        })]
+    );
+    // A click a quarter of the way along the filter bar sets a low-pass halfway.
+    let filter = stage
+        .controls()
+        .into_iter()
+        .find(|control| control.command == "remix.slot.filter.set")
+        .unwrap()
+        .rect;
+    let quarter = egui::pos2(filter.left() + filter.width() / 4.0, filter.center().y);
+    match stage.click(quarter).as_slice() {
+        [
+            Action::Engine(Command::RemixSlotFilterSet {
+                deck: DeckId::B,
+                slot: 0,
+                position,
+            }),
+        ] => assert!((position + 0.5).abs() < 0.03, "{position}"),
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]
@@ -2853,8 +3050,33 @@ fn the_controls_of_a_remix_deck_do_not_overlap_in_either_language() {
     }
 }
 
-/// The context menu of a cell that holds a sample sets its mode, latch or gate and direction,
-/// captures from the other decks and clears it; that of an empty cell only captures.
+/// `docs/behavior/remix-deck.md`, *Preferences*: the page has its two switches, each a command.
+#[test]
+fn the_remix_decks_page_switches_its_two_preferences() {
+    let mut stage = Stage::new(&state_named("preferences-remix-decks"));
+    stage.frame(Vec::new());
+    let commands: Vec<&'static str> = stage
+        .controls()
+        .into_iter()
+        .map(|control| control.command)
+        .collect();
+    for command in ["remix.one_shot_quantize.toggle", "remix.autogain.toggle"] {
+        assert!(commands.contains(&command), "{command} is not on the page");
+    }
+    let switch = stage
+        .controls()
+        .into_iter()
+        .find(|control| control.command == "remix.autogain.toggle")
+        .unwrap();
+    assert_eq!(
+        stage.click(switch.rect.center()),
+        vec![Action::Engine(Command::RemixAutogainToggle)]
+    );
+}
+
+/// The context menu of a cell that holds a sample sets its mode, latch or gate, direction,
+/// pitch, grid and tempo, captures from the other decks and the loop recorder and clears it; that of an
+/// empty cell only captures.
 #[test]
 fn the_menu_of_a_cell_offers_what_applies_to_it() {
     let menu_of = |index: usize| {
@@ -2874,6 +3096,11 @@ fn the_menu_of_a_cell_offers_what_applies_to_it() {
         "remix.cell.mode.set",
         "remix.cell.trigger_mode.set",
         "remix.cell.reverse.toggle",
+        "remix.cell.pitch.set",
+        "remix.cell.grid.set",
+        "remix.cell.bpm.set",
+        "remix.cell.bpm.clear",
+        "remix.cell.capture.recorder",
         "remix.cell.clear",
     ] {
         assert!(
@@ -2890,6 +3117,7 @@ fn the_menu_of_a_cell_offers_what_applies_to_it() {
 
     let (mut stage, empty) = menu_of(3);
     assert!(!empty.contains(&"remix.cell.clear"));
+    assert!(empty.contains(&"remix.cell.capture.recorder"));
     assert!(!empty.contains(&"remix.cell.mode.set"));
     let capture = stage
         .controls()
@@ -2967,4 +3195,63 @@ fn the_controls_of_a_live_deck_do_not_overlap_in_either_language() {
             }
         }
     }
+}
+
+#[test]
+fn a_remix_deck_saves_its_set_under_a_name_and_loads_one_of_the_library() {
+    let mut stage = Stage::new(&state_named("two-deck-remix"));
+    let find = |stage: &Stage, command: &str| {
+        stage
+            .controls()
+            .into_iter()
+            .find(|control| control.command == command)
+    };
+    assert!(find(&stage, "remix.set.load").is_some());
+    let save = find(&stage, "remix.set.name").unwrap().rect.center();
+    assert_eq!(
+        stage.click(save),
+        vec![Action::App(AppCommand::RemixSetName { deck: DeckId::B })]
+    );
+
+    // With the field open, Enter with a name saves the set under it.
+    let mut stage = Stage::new(&state_named("remix-naming"));
+    assert!(find(&stage, "remix.set.name").is_none());
+    let field = find(&stage, "remix.set.save").unwrap().rect.center();
+    stage.click(field);
+    stage.frame(vec![Event::Text("Peak tools".to_owned())]);
+    assert_eq!(
+        stage.key(egui::Key::Enter, Modifiers::NONE),
+        vec![Action::App(AppCommand::RemixSetSave {
+            deck: DeckId::B,
+            name: "Peak tools".to_owned(),
+        })]
+    );
+}
+
+/// `docs/behavior/remix-deck.md`, *Samples*: a row of the list dragged onto a cell loads into
+/// it, and the drop of a remix set the deck also takes leaves the row alone.
+#[test]
+fn a_row_of_the_list_dragged_onto_a_cell_loads_into_it() {
+    let state = state_named("remix-deck");
+    let mut stage = Stage::new(&state);
+    let list = stage
+        .controls()
+        .into_iter()
+        .find(|control| control.command == "browser.select")
+        .unwrap();
+    let second = list.rect.left_top() + egui::vec2(200.0, 27.0 * 1.5);
+    let target = remix_cells(&stage)[0].rect.center();
+    stage.pointer(second, None);
+    let mut actions = stage.pointer(second, Some(true));
+    actions.extend(stage.pointer(target, None));
+    actions.extend(stage.pointer(target, None));
+    actions.extend(stage.pointer(target, Some(false)));
+    let expected = state.scene.view().browser.rows[1].path.clone();
+    assert!(
+        actions.iter().any(|action| matches!(
+            action,
+            Action::Engine(Command::RemixCellLoad { deck: DeckId::D, path, .. }) if *path == expected
+        )),
+        "expected {expected:?} in a cell of deck D, got {actions:?}"
+    );
 }

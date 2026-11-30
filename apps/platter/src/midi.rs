@@ -4,16 +4,24 @@
 //! Behaviour note: `docs/behavior/controllers.md`, section *In the application*; the
 //! choices: `docs/decisions/0026-midi-in-the-application.md`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::Read;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use platter_control::{Arg, Emit, MAX_FILE_BYTES, Mapper, Mapping, MappingError};
-use platter_device_io::{Input, Messages, PortError};
+use platter_control::{
+    Arg, Emit, LightSource, LightState, MAX_FILE_BYTES, Mapper, Mapping, MappingError,
+};
+use platter_core::{DeckId, HotcueSlot};
+use platter_device_io::{
+    HidDevice, HidError, HidInput, HidOutput, Input, Messages, PortError, Reports,
+};
+use platter_engine::Snapshot;
 use platter_engine::command::{Args, CommandError, ParamKind, Value};
 use platter_ui_egui::command::Action;
+
+use crate::manager::{Learned, learned_hid};
 
 /// Messages an input holds until the window takes them: a few frames of a MIDI cable at
 /// full speed, about a thousand messages a second.
@@ -21,6 +29,8 @@ const QUEUE: usize = 256;
 /// Messages taken from one input in one frame. At 60 frames a second this is more than a
 /// cable carries, and it bounds the commands one frame sends to the engine.
 pub const PER_FRAME: usize = 64;
+/// Most HID devices the Controllers page offers; a system lists one per interface.
+pub const MAX_HID_DEVICES: usize = 64;
 /// Shortest time between two reports of lost messages in the log.
 const REPORT_EVERY: Duration = Duration::from_secs(10);
 
@@ -155,6 +165,48 @@ impl Translator {
             .filter_map(|emit| action_of(emit).ok())
             .collect()
     }
+
+    /// The actions of one input report of a HID device, as [`Self::actions`] does for a
+    /// message.
+    pub fn report_actions(&mut self, report: &[u8]) -> Vec<Action> {
+        self.mapper
+            .handle_report(report)
+            .iter()
+            .filter_map(|emit| action_of(emit).ok())
+            .collect()
+    }
+}
+
+/// How the controller manager names a HID device: its name, vendor and product, and the usage
+/// of the interface, since a controller often shows several.
+pub fn hid_label(device: &HidDevice) -> String {
+    format!(
+        "{} (HID {:04x}:{:04x}, {:04x}:{:04x})",
+        device.name, device.vendor, device.product, device.usage_page, device.usage
+    )
+}
+
+/// Why a controller could not be opened.
+#[derive(Debug)]
+pub enum OpenError {
+    Port(PortError),
+    Hid(HidError),
+}
+
+impl fmt::Display for OpenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Port(error) => write!(f, "MIDI: {error}"),
+            Self::Hid(error) => write!(f, "HID: {error}"),
+        }
+    }
+}
+
+/// What a controller reads: the messages of a MIDI input or the reports of a HID device.
+#[derive(Debug)]
+enum Source {
+    Midi(Input, Messages),
+    Hid(HidInput, Reports),
 }
 
 /// When to write the messages an input lost in the log.
@@ -181,11 +233,50 @@ impl LossReport {
     }
 }
 
+/// Whether the state a light follows holds in `snapshot`: `docs/behavior/hid-controllers.md`,
+/// *Lights*.
+pub fn lit(snapshot: &Snapshot, source: &LightSource) -> bool {
+    let deck = source
+        .deck
+        .and_then(|index| DeckId::ALL.get(index).copied())
+        .map(|deck| (deck, &snapshot.decks[deck.index()]));
+    match (source.state, deck) {
+        (LightState::Quantize, _) => snapshot.clock.quantize,
+        (LightState::Snap, _) => snapshot.clock.snap,
+        (_, None) => false,
+        (LightState::Loaded, Some((_, held))) => held.track.is_some(),
+        (LightState::Playing, Some((_, held))) => held.playing,
+        (LightState::Sync, Some((_, held))) => held.sync,
+        (LightState::KeyLock, Some((_, held))) => held.key_lock,
+        (LightState::Loop, Some((_, held))) => held.looping.region.is_some(),
+        (LightState::Flux, Some((_, held))) => held.flux,
+        (LightState::Reverse, Some((_, held))) => held.reverse,
+        (LightState::Beat, Some((_, held))) => held.beat_tick,
+        (LightState::PreListen, Some((_, held))) => held.controls.pre_listen,
+        (LightState::Master, Some((deck, _))) => snapshot.clock.master == Some(deck),
+        (LightState::Hotcue(number), Some((_, held))) => HotcueSlot::ALL
+            .get(usize::from(number).wrapping_sub(1))
+            .is_some_and(|slot| held.cues.get(*slot).is_some()),
+    }
+}
+
+/// The lights of a HID controller: its output, what was last sent, and why it has none when
+/// its device could not be opened for writing.
+#[derive(Debug, Default)]
+struct Lights {
+    mapping: Mapping,
+    output: Option<HidOutput>,
+    sent: Vec<Vec<u8>>,
+    refused: Option<HidError>,
+}
+
 /// An open controller: its input, its mapping and what its log has said.
 #[derive(Debug)]
 pub struct Controller {
-    input: Input,
-    messages: Messages,
+    source: Source,
+    lights: Lights,
+    /// The last report of each ID a HID device sent while Learn was on.
+    learning: BTreeMap<u8, Vec<u8>>,
     translator: Translator,
     /// Commands the engine refused once; they are not written in the log again.
     refused: BTreeSet<&'static str>,
@@ -193,17 +284,40 @@ pub struct Controller {
 }
 
 impl Controller {
-    /// Opens the input `name` for a checked mapping. `wake` is called on the thread of the
-    /// port when a message arrives.
+    /// Opens the input of `entry`, its HID device or else its MIDI input, for a checked
+    /// mapping. `wake` is called on the thread that reads it when a message or a report
+    /// arrives.
     pub fn open(
-        name: &str,
+        entry: &crate::config::Controller,
         mapping: Mapping,
         wake: impl Fn() + Send + 'static,
-    ) -> Result<Self, PortError> {
-        let (input, messages) = platter_device_io::open(name, QUEUE, wake)?;
+    ) -> Result<Self, OpenError> {
+        let mut lights = Lights::default();
+        let source = match &entry.hid {
+            Some(device) => {
+                let output = !mapping.lights().is_empty();
+                let opened = platter_device_io::open_hid(device, QUEUE, output, wake)
+                    .map_err(OpenError::Hid)?;
+                match opened.output {
+                    Some(Ok(output)) => {
+                        lights.mapping = mapping.clone();
+                        lights.output = Some(output);
+                    }
+                    Some(Err(error)) => lights.refused = Some(error),
+                    None => {}
+                }
+                Source::Hid(opened.input, opened.reports)
+            }
+            None => {
+                let (input, messages) =
+                    platter_device_io::open(&entry.input, QUEUE, wake).map_err(OpenError::Port)?;
+                Source::Midi(input, messages)
+            }
+        };
         Ok(Self {
-            input,
-            messages,
+            source,
+            lights,
+            learning: BTreeMap::new(),
             translator: Translator::new(mapping),
             refused: BTreeSet::new(),
             losses: LossReport::default(),
@@ -211,7 +325,10 @@ impl Controller {
     }
 
     pub fn name(&self) -> &str {
-        self.input.name()
+        match &self.source {
+            Source::Midi(input, _) => input.name(),
+            Source::Hid(input, _) => &input.device().name,
+        }
     }
 
     /// The actions of the messages waiting now, at most [`PER_FRAME`] messages, how many
@@ -219,21 +336,83 @@ impl Controller {
     pub fn take(&mut self) -> (Vec<Action>, usize, bool) {
         let mut actions = Vec::new();
         let mut taken = 0;
-        for message in self.messages.take().take(PER_FRAME) {
-            actions.extend(self.translator.actions(message.bytes()));
-            taken += 1;
+        match &self.source {
+            Source::Midi(_, messages) => {
+                for message in messages.take().take(PER_FRAME) {
+                    actions.extend(self.translator.actions(message.bytes()));
+                    taken += 1;
+                }
+            }
+            Source::Hid(_, reports) => {
+                for report in reports.take().take(PER_FRAME) {
+                    actions.extend(self.translator.report_actions(&report));
+                    taken += 1;
+                }
+            }
         }
         (actions, taken, taken == PER_FRAME)
     }
 
     /// The control of the last message waiting now that names one, for learn mode: the
     /// messages are taken without acting.
-    pub fn take_learned(&mut self) -> Option<String> {
-        self.messages
-            .take()
-            .take(PER_FRAME)
-            .filter_map(|message| crate::manager::learned(message.bytes()))
-            .last()
+    pub fn take_learned(&mut self) -> Option<Learned> {
+        match &self.source {
+            Source::Midi(_, messages) => messages
+                .take()
+                .take(PER_FRAME)
+                .filter_map(|message| crate::manager::learned(message.bytes()))
+                .last()
+                .map(Learned::Midi),
+            Source::Hid(_, reports) => {
+                let mut found = None;
+                for report in reports.take().take(PER_FRAME) {
+                    let Some(&id) = report.first() else {
+                        continue;
+                    };
+                    // The first report of an ID is what the controls stand at, not a move.
+                    if let Some(previous) = self.learning.get(&id) {
+                        found = learned_hid(previous, &report).or(found);
+                    }
+                    self.learning.insert(id, report);
+                }
+                found.map(Learned::Hid)
+            }
+        }
+    }
+
+    /// Why the lights of the device are off: it could not be opened for writing. Once.
+    pub fn lights_refused(&mut self) -> Option<HidError> {
+        self.lights.refused.take()
+    }
+
+    /// Whether the controller has lights to send.
+    pub fn has_lights(&self) -> bool {
+        self.lights.output.is_some()
+    }
+
+    /// Sends the output reports whose lights changed since the last ones sent, all of them the
+    /// first time. Returns whether the output has failed, once.
+    pub fn show(&mut self, lit: impl Fn(&LightSource) -> bool) -> bool {
+        let Some(output) = &self.lights.output else {
+            return false;
+        };
+        if output.gone() {
+            self.lights.output = None;
+            return true;
+        }
+        let reports = self.lights.mapping.hid_output(lit);
+        for (index, report) in reports.iter().enumerate() {
+            if self.lights.sent.get(index) != Some(report) {
+                output.send(report);
+            }
+        }
+        self.lights.sent = reports;
+        false
+    }
+
+    /// Forgets what the controls stood at, so the next Learn starts from them again.
+    pub fn end_learning(&mut self) {
+        self.learning.clear();
     }
 
     /// Whether a refusal of `command` by the engine is the first one, and so goes in the log.
@@ -243,7 +422,11 @@ impl Controller {
 
     /// The counts of lost messages to write in the log now, if any.
     pub fn losses(&mut self, now: Instant) -> Option<(u64, u64)> {
-        let (dropped, oversized) = (self.messages.dropped(), self.messages.oversized());
+        let (dropped, oversized) = match &self.source {
+            Source::Midi(_, messages) => (messages.dropped(), messages.oversized()),
+            // A report too long is cut, not lost.
+            Source::Hid(_, reports) => (reports.dropped(), 0),
+        };
         self.losses.due(dropped, oversized, now)
     }
 }
@@ -258,7 +441,69 @@ mod tests {
     use platter_engine::command::CommandError;
     use platter_ui_egui::command::{Action, AppCommand};
 
-    use super::{LossReport, Problem, REPORT_EVERY, Translator, check, read};
+    use platter_control::{LightSource, LightState};
+    use platter_core::{Cue, Cues, HotcueSlot, LoopRegion};
+    use platter_engine::Snapshot;
+
+    use super::{LossReport, Problem, REPORT_EVERY, Translator, check, lit, read};
+
+    /// `docs/behavior/hid-controllers.md`, *Lights*: each state a light follows, read from
+    /// the snapshot of the engine.
+    #[test]
+    fn a_light_follows_its_state_in_the_snapshot() {
+        let deck = |state, deck| LightSource {
+            state,
+            deck: Some(deck),
+        };
+        let mut snapshot = Snapshot::default();
+        let all = [
+            LightState::Loaded,
+            LightState::Playing,
+            LightState::Sync,
+            LightState::KeyLock,
+            LightState::Loop,
+            LightState::Flux,
+            LightState::Reverse,
+            LightState::Beat,
+            LightState::PreListen,
+            LightState::Master,
+            LightState::Hotcue(2),
+        ];
+        assert!(all.iter().all(|state| !lit(&snapshot, &deck(*state, 1))));
+        let held = &mut snapshot.decks[1];
+        held.playing = true;
+        held.sync = true;
+        held.key_lock = true;
+        held.looping.region = Some(LoopRegion {
+            start: 1.0,
+            end: 2.0,
+        });
+        held.flux = true;
+        held.reverse = true;
+        held.beat_tick = true;
+        held.controls.pre_listen = true;
+        let mut slots: [Option<Cue>; HotcueSlot::COUNT] = Default::default();
+        slots[1] = Some(Cue::at(4.0));
+        held.cues = Cues::from_slots(slots);
+        snapshot.clock.master = Some(DeckId::B);
+        let on: Vec<_> = all
+            .iter()
+            .filter(|state| lit(&snapshot, &deck(**state, 1)))
+            .collect();
+        // Nothing is loaded: the rest of the states are set by hand.
+        assert_eq!(on.len(), all.len() - 1);
+        assert!(!lit(&snapshot, &deck(LightState::Hotcue(1), 1)));
+        assert!(!lit(&snapshot, &deck(LightState::Hotcue(0), 1)));
+        assert!(!lit(&snapshot, &deck(LightState::Playing, 0)));
+        assert!(!lit(&snapshot, &deck(LightState::Playing, 9)));
+        let clock = |state| LightSource { state, deck: None };
+        assert!(!lit(&snapshot, &clock(LightState::Quantize)));
+        snapshot.clock.quantize = true;
+        snapshot.clock.snap = true;
+        assert!(lit(&snapshot, &clock(LightState::Quantize)));
+        assert!(lit(&snapshot, &clock(LightState::Snap)));
+        assert!(!lit(&snapshot, &clock(LightState::Playing)));
+    }
 
     fn mapping(source: &str) -> Mapping {
         Mapping::parse(source).unwrap()
@@ -348,6 +593,37 @@ mod tests {
             [Action::App(AppCommand::SettingsClose)]
         );
         assert!(translator.actions(&[0x90, 41, 1]).is_empty());
+    }
+
+    /// `docs/behavior/hid-controllers.md`: the reports of a HID device go through the same
+    /// mapping as the messages of a MIDI input.
+    #[test]
+    fn reports_of_a_hid_device_become_actions() {
+        let mut translator = Translator::new(mapping(
+            "[[binding]]
+hid = \"bit 1 0 3\"
+command = \"deck.play_pause\"
+deck = \"a\"
+
+             [[binding]]
+hid = \"byte 1 1\"
+command = \"mixer.crossfader.set\"
+             param = \"position\"
+",
+        ));
+        assert_eq!(
+            translator.report_actions(&[1, 0b1000, 0]),
+            [Action::Engine(Command::DeckPlayPause { deck: DeckId::A })]
+        );
+        assert_eq!(
+            translator.report_actions(&[1, 0b1000, 255]),
+            [Action::Engine(Command::MixerCrossfaderSet {
+                position: 1.0
+            })]
+        );
+        // A report of another ID, and a MIDI message, act on none of the bindings.
+        assert!(translator.report_actions(&[2, 0, 0]).is_empty());
+        assert!(translator.actions(&[0x90, 36, 100]).is_empty());
     }
 
     #[test]

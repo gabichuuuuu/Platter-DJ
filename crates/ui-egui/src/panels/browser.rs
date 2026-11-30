@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use egui::{Align2, CornerRadius, EventFilter, Key, Pos2, Rect, Role, Sense, WidgetInfo};
 use platter_core::DeckId;
 use platter_engine::Command;
-use platter_library::{NodeId, SessionId};
+use platter_library::{NodeId, RemixSetId, SessionId};
 
 use crate::collection::TagWriting;
 use crate::command::{
@@ -21,7 +21,7 @@ use crate::icons::Glyph;
 use crate::keys::{self, KeyNotation};
 use crate::model::{
     BrowserView, CollectionView, CoverImage, FileRow, ImportOutcome, PlaylistFileOutcome,
-    PlaylistRow, RowKind, SessionRow, TreeRow, View,
+    PlaylistRow, RemixSetRow, RowKind, SessionRow, TreeRow, View,
 };
 use crate::paint;
 use crate::panels::waveform::deck_color;
@@ -247,6 +247,12 @@ pub enum MenuTarget {
     Session(SessionId),
     /// The question before the history of a session is deleted.
     ConfirmSessionDelete(SessionId),
+    /// The heading *Remix sets*.
+    RemixSets,
+    /// A remix set of the library.
+    RemixSet(RemixSetId),
+    /// The question before a remix set is deleted.
+    ConfirmRemixSetDelete(RemixSetId),
 }
 
 /// Whether Shift+F10, the key of the context menu, was pressed in this frame.
@@ -742,8 +748,27 @@ fn context_menu(
             .iter()
             .find(|row| row.id == session)
             .map(|row| texts.format("browser.confirm_delete_history", &[("session", &row.label)])),
+        MenuTarget::ConfirmRemixSetDelete(set) => collection
+            .remix_sets
+            .iter()
+            .find(|row| row.id == set)
+            .map(|row| texts.format("browser.confirm_delete_set", &[("set", &row.name)])),
         _ => None,
     };
+    let set_import_label = explorer_name
+        .as_deref()
+        .map(|name| texts.format("browser.menu_import_set", &[("folder", name)]));
+    let load_set_labels: Vec<(DeckId, String)> = options
+        .decks
+        .iter()
+        .map(|deck| {
+            let letter = deck.letter().to_string();
+            (
+                *deck,
+                texts.format("browser.menu_load_set", &[("deck", &letter)]),
+            )
+        })
+        .collect();
     // The colours by number and the ratings by their stars, for the menus that set them.
     let colour_labels: Vec<String> = (1..=8)
         .map(|number: u8| texts.format("browser.colour_number", &[("number", &number.to_string())]))
@@ -1103,6 +1128,50 @@ fn context_menu(
             }
             (entries, id(("tree-session", session)))
         }
+        MenuTarget::RemixSet(set) => (
+            remix_set_entries(
+                set,
+                &load_set_labels,
+                explorer.zip(export_label.as_deref()),
+                texts.get("browser.menu_delete_set"),
+            ),
+            id(("tree-remix-set", set)),
+        ),
+        MenuTarget::RemixSets => match (explorer, set_import_label.as_deref()) {
+            (Some(path), Some(label)) => (
+                vec![(
+                    Item {
+                        label,
+                        action: Some(AppCommand::RemixSetImport { path: path.clone() }.into()),
+                    },
+                    Then::Nothing,
+                )],
+                id("tree-remix-sets"),
+            ),
+            _ => return false,
+        },
+        MenuTarget::ConfirmRemixSetDelete(set) => match question.as_deref() {
+            Some(question) => (
+                vec![
+                    (
+                        Item {
+                            label: question,
+                            action: Some(AppCommand::RemixSetDelete { set }.into()),
+                        },
+                        Then::Nothing,
+                    ),
+                    (
+                        Item {
+                            label: texts.get("browser.keep_set"),
+                            action: None,
+                        },
+                        Then::Nothing,
+                    ),
+                ],
+                id(("tree-remix-set", set)),
+            ),
+            None => return false,
+        },
         MenuTarget::ConfirmSessionDelete(session) => match question.as_deref() {
             Some(question) => (
                 vec![
@@ -1248,6 +1317,51 @@ fn free_place(collection: &CollectionView) -> Option<usize> {
             .iter()
             .any(|row| row.favourite == Some(*place))
     })
+}
+
+/// The menu of a remix set: a load into each deck of the layout, the export into the folder
+/// the explorer shows, with its label, and the question before the delete.
+fn remix_set_entries<'a>(
+    set: RemixSetId,
+    loads: &'a [(DeckId, String)],
+    export: Option<(&PathBuf, &'a str)>,
+    delete: &'a str,
+) -> Vec<(Item<'a>, Then)> {
+    let mut entries: Vec<_> = loads
+        .iter()
+        .map(|(deck, label)| {
+            (
+                Item {
+                    label,
+                    action: Some(AppCommand::RemixSetLoad { deck: *deck, set }.into()),
+                },
+                Then::Nothing,
+            )
+        })
+        .collect();
+    if let Some((path, label)) = export {
+        entries.push((
+            Item {
+                label,
+                action: Some(
+                    AppCommand::RemixSetExport {
+                        set,
+                        path: path.clone(),
+                    }
+                    .into(),
+                ),
+            },
+            Then::Nothing,
+        ));
+    }
+    entries.push((
+        Item {
+            label: delete,
+            action: None,
+        },
+        Then::Menu(MenuTarget::ConfirmRemixSetDelete(set)),
+    ));
+    entries
 }
 
 /// What an item of a menu does besides its command.
@@ -1694,7 +1808,75 @@ fn library_rows<'a>(
             );
         }
     }
+    // The remix sets of the library, below the history.
+    let open = browser.remix_sets_open;
+    rows.push(LibraryRow::Node(Box::new(remix_sets_node(
+        cx,
+        collection,
+        (!collection.remix_sets.is_empty()).then_some(open),
+    ))));
+    if open {
+        rows.extend(
+            collection
+                .remix_sets
+                .iter()
+                .map(|row| LibraryRow::Node(Box::new(remix_set_node(row)))),
+        );
+    }
+    rows.push(LibraryRow::Node(Box::new(samples_node(cx, collection))));
     rows
+}
+
+/// *Samples*: the files the remix sets keep and the short tracks, which drag onto a cell.
+fn samples_node<'a>(cx: &Cx<'a>, collection: &CollectionView) -> Node<'a> {
+    Node {
+        id: id("tree-samples"),
+        glyph: Glyph::FileAudio,
+        name: cx.texts.get("browser.samples"),
+        depth: 0,
+        count: None,
+        current: collection.samples,
+        action: Some(AppCommand::BrowserNodeSelect {
+            node: BrowserNode::Samples,
+        }),
+        menu: None,
+        takes: None,
+        open: None,
+    }
+}
+
+/// *Remix sets*, with a chevron while the library keeps one.
+fn remix_sets_node<'a>(cx: &Cx<'a>, collection: &CollectionView, open: Option<bool>) -> Node<'a> {
+    Node {
+        id: id("tree-remix-sets"),
+        glyph: Glyph::Grid,
+        name: cx.texts.get("browser.remix_sets"),
+        depth: 0,
+        count: Some(collection.remix_sets.len()),
+        current: false,
+        // A press on the heading turns the sets too, and gives it the focus the arrows need.
+        action: open.map(|_| AppCommand::BrowserRemixSetsToggle),
+        // Its menu imports a set from the folder the explorer shows.
+        menu: Some(MenuTarget::RemixSets),
+        takes: None,
+        open: open.map(|open| (open, Turn::RemixSets)),
+    }
+}
+
+/// A remix set: its name and the cells that hold a sample; its menu loads it into a deck.
+fn remix_set_node(row: &RemixSetRow) -> Node<'_> {
+    Node {
+        id: id(("tree-remix-set", row.id)),
+        glyph: Glyph::Grid,
+        name: &row.name,
+        depth: 1,
+        count: Some(row.cells),
+        current: false,
+        action: None,
+        menu: Some(MenuTarget::RemixSet(row.id)),
+        takes: None,
+        open: None,
+    }
 }
 
 fn preparation_node<'a>(cx: &Cx<'a>, collection: &CollectionView) -> Node<'a> {
@@ -1823,6 +2005,7 @@ struct Node<'a> {
 enum Turn {
     Folder(NodeId),
     History,
+    RemixSets,
 }
 
 impl Turn {
@@ -1830,6 +2013,7 @@ impl Turn {
         match self {
             Self::Folder(folder) => AppCommand::BrowserFolderToggle { folder },
             Self::History => AppCommand::BrowserHistoryToggle,
+            Self::RemixSets => AppCommand::BrowserRemixSetsToggle,
         }
     }
 }
@@ -1958,6 +2142,25 @@ fn chevron(
 
 /// A node of the library: a chevron for a folder or *History*, its icon, its name and the
 /// number of its tracks.
+/// A playlist or a folder can be dragged onto a folder, or onto *Playlists*; a remix set onto a
+/// deck, which loads it.
+fn draggable(menu: Option<MenuTarget>) -> bool {
+    matches!(
+        menu,
+        Some(MenuTarget::Playlist(_) | MenuTarget::Folder(_) | MenuTarget::RemixSet(_))
+    )
+}
+
+fn start_drag(response: &egui::Response, menu: Option<MenuTarget>) {
+    match menu {
+        Some(MenuTarget::Playlist(item) | MenuTarget::Folder(item)) => {
+            response.dnd_set_drag_payload(item);
+        }
+        Some(MenuTarget::RemixSet(set)) => response.dnd_set_drag_payload(set),
+        _ => {}
+    }
+}
+
 fn node_row(
     cx: &mut Cx<'_>,
     painter: &egui::Painter,
@@ -1976,12 +2179,7 @@ fn node_row(
         cx.record(action.id(), rect, ControlKind::Button, true);
     }
     // A row with a menu takes the keyboard too, so Shift+F10 reaches its menu.
-    // A playlist or a folder can also be dragged onto a folder, or onto *Playlists*.
-    let item = match node.menu {
-        Some(MenuTarget::Playlist(item) | MenuTarget::Folder(item)) => Some(item),
-        _ => None,
-    };
-    let sense = if item.is_some() {
+    let sense = if draggable(node.menu) {
         cx.sense(whole, Sense::click_and_drag())
     } else if node.action.is_some() || node.menu.is_some() {
         cx.sense(whole, Sense::click())
@@ -2023,10 +2221,8 @@ fn node_row(
         _ => None,
     };
     if cx.interactive {
-        if let Some(item) = item
-            && response.drag_started()
-        {
-            response.dnd_set_drag_payload(item);
+        if response.drag_started() {
+            start_drag(&response, node.menu);
         }
         if let Some(folder) = folder {
             dropping |= response
@@ -2476,6 +2672,30 @@ fn toolbar(cx: &mut Cx<'_>, rect: Rect, view: &View<'_>, focus_search: bool) {
             &[
                 ("playlists", &playlists.to_string()),
                 ("tracks", &tracks.to_string()),
+                ("skipped", &skipped.to_string()),
+            ],
+        )),
+        Some(PlaylistFileOutcome::SetExported {
+            folder,
+            cells,
+            skipped,
+        }) => Some(texts.format(
+            "browser.set_exported",
+            &[
+                ("folder", folder),
+                ("cells", &cells.to_string()),
+                ("skipped", &skipped.to_string()),
+            ],
+        )),
+        Some(PlaylistFileOutcome::SetImported {
+            name,
+            cells,
+            skipped,
+        }) => Some(texts.format(
+            "browser.set_imported",
+            &[
+                ("set", name),
+                ("cells", &cells.to_string()),
                 ("skipped", &skipped.to_string()),
             ],
         )),

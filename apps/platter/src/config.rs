@@ -33,6 +33,9 @@ pub const LOG_FILE: &str = "platter.log";
 pub const LIBRARY_FILE: &str = "library.sqlite";
 /// The folder beside the library where its backups go.
 pub const BACKUP_FOLDER: &str = "Backup";
+/// The folder beside the library where captured samples are written:
+/// `docs/decisions/0049-remix-sets.md`.
+pub const SAMPLES_FOLDER: &str = "Samples";
 /// Roots of the file selector a settings file may name.
 const MAX_ROOTS: usize = 32;
 /// MIDI controllers a settings file may name.
@@ -174,6 +177,110 @@ fn write_layouts(layouts: &Layouts) -> toml::Table {
     table
 }
 
+/// The longest text of a setting of the broadcast, in characters. The broadcast crate counts
+/// bytes and refuses a longer one when the broadcast starts.
+const MAX_BROADCAST_CHARS: usize = 256;
+
+/// The settings of the Broadcasting page (`docs/behavior/broadcasting.md`, *The settings
+/// page*). The password is not among them: it is never written
+/// (`docs/decisions/0048-broadcast-password.md`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BroadcastPrefs {
+    pub host: String,
+    pub port: u16,
+    pub mount: String,
+    pub user: String,
+    pub kbps: u32,
+    pub name: String,
+    pub description: String,
+    pub genre: String,
+    pub url: String,
+    pub public: bool,
+}
+
+impl Default for BroadcastPrefs {
+    fn default() -> Self {
+        let server = platter_engine::Server::default();
+        Self {
+            host: server.host,
+            port: server.port,
+            mount: server.mount,
+            user: server.user,
+            kbps: platter_engine::DEFAULT_KBPS,
+            name: server.info.name,
+            description: server.info.description,
+            genre: server.info.genre,
+            url: server.info.url,
+            public: server.info.public,
+        }
+    }
+}
+
+/// A text of the Broadcasting page as it is kept: without control characters nor the spaces
+/// around it, at most 256 characters.
+pub fn broadcast_text(text: &str) -> String {
+    let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+    let kept: String = clean.trim().chars().take(MAX_BROADCAST_CHARS).collect();
+    kept.trim_end().to_owned()
+}
+
+/// Reads `[broadcast]`; what is missing or cannot be used falls back to its default.
+fn read_broadcast(table: Option<&toml::Table>) -> BroadcastPrefs {
+    let defaults = BroadcastPrefs::default();
+    let text = |name: &str, default: String| {
+        table
+            .and_then(|table| table.get(name)?.as_str())
+            .map_or(default, broadcast_text)
+    };
+    BroadcastPrefs {
+        port: table
+            .and_then(|table| table.get("port")?.as_integer())
+            .and_then(|port| u16::try_from(port).ok())
+            .filter(|port| *port > 0)
+            .unwrap_or(defaults.port),
+        kbps: table
+            .and_then(|table| table.get("kbps")?.as_integer())
+            .and_then(|kbps| u32::try_from(kbps).ok())
+            .filter(|kbps| platter_engine::BITRATES.contains(kbps))
+            .unwrap_or(defaults.kbps),
+        public: table
+            .and_then(|table| table.get("public")?.as_bool())
+            .unwrap_or(defaults.public),
+        host: text("host", defaults.host),
+        mount: text("mount", defaults.mount),
+        user: text("user", defaults.user),
+        name: text("name", defaults.name),
+        description: text("description", defaults.description),
+        genre: text("genre", defaults.genre),
+        url: text("url", defaults.url),
+    }
+}
+
+fn write_broadcast(prefs: &BroadcastPrefs) -> toml::Table {
+    let mut table = toml::Table::new();
+    for (name, text) in [
+        ("host", &prefs.host),
+        ("mount", &prefs.mount),
+        ("user", &prefs.user),
+        ("name", &prefs.name),
+        ("description", &prefs.description),
+        ("genre", &prefs.genre),
+        ("url", &prefs.url),
+    ] {
+        table.insert(name.to_owned(), toml::Value::String(text.clone()));
+    }
+    table.insert(
+        "port".to_owned(),
+        toml::Value::Integer(i64::from(prefs.port)),
+    );
+    table.insert(
+        "kbps".to_owned(),
+        toml::Value::Integer(i64::from(prefs.kbps)),
+    );
+    table.insert("public".to_owned(), toml::Value::Boolean(prefs.public));
+    table
+}
+
 /// The prefix of the names of the recordings when none is set.
 pub const DEFAULT_PREFIX: &str = "mix";
 /// The split size of the recordings when none is set, in MiB: the largest.
@@ -226,13 +333,48 @@ pub fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// A MIDI controller the settings file names: its input and its mapping file.
+/// A controller the settings file names: its input and its mapping file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Controller {
-    /// Name of the MIDI input, as the system gives it.
+    /// Name of the MIDI input, as the system gives it, or of the HID device.
     pub input: String,
     /// The mapping file; without a folder, in the folder of the settings file.
     pub mapping: PathBuf,
+    /// The HID device the controller reads instead of a MIDI input:
+    /// `docs/behavior/hid-controllers.md`, *Devices*.
+    pub hid: Option<platter_device_io::HidDevice>,
+}
+
+/// A HID device kept under `hid` in an entry of `[[midi]]`: its name and four numbers.
+fn read_hid(entry: &toml::Table) -> Option<platter_device_io::HidDevice> {
+    let table = entry.get("hid")?.as_table()?;
+    let number = |key: &str| {
+        table
+            .get(key)
+            .and_then(toml::Value::as_integer)
+            .and_then(|value| u16::try_from(value).ok())
+    };
+    Some(platter_device_io::HidDevice {
+        name: table.get("name")?.as_str()?.to_owned(),
+        vendor: number("vendor")?,
+        product: number("product")?,
+        usage_page: number("usage_page")?,
+        usage: number("usage")?,
+    })
+}
+
+fn write_hid(device: &platter_device_io::HidDevice) -> toml::Value {
+    let mut table = toml::Table::new();
+    table.insert("name".to_owned(), toml::Value::String(device.name.clone()));
+    for (key, value) in [
+        ("vendor", device.vendor),
+        ("product", device.product),
+        ("usage_page", device.usage_page),
+        ("usage", device.usage),
+    ] {
+        table.insert(key.to_owned(), toml::Value::Integer(i64::from(value)));
+    }
+    toml::Value::Table(table)
 }
 
 /// The most the MIDI clock is sent earlier or later than the audio, in milliseconds.
@@ -425,6 +567,12 @@ pub struct Settings {
     /// playing deck takes no track.
     pub load_marker: bool,
     pub load_stopped_only: bool,
+    /// The Remix Decks page: a one-shot starts at once, and a sample loaded into a cell gets
+    /// the gain of autogain.
+    pub remix_one_shot_unquantized: bool,
+    pub remix_autogain: bool,
+    /// The set a remix deck saved or loaded last is saved again on each change.
+    pub remix_auto_save: bool,
     /// Key lock runs on worker threads, from the Audio page.
     pub key_lock_threads: bool,
     /// The music folders of the Library page, whose music is imported at start while
@@ -445,6 +593,8 @@ pub struct Settings {
     pub check_at_start: bool,
     /// What Platter writes into the files, from the Library page.
     pub tag_writing: TagWriting,
+    /// The Broadcasting page, without the password.
+    pub broadcast: BroadcastPrefs,
     pub autogain: bool,
     /// A deck crossing a fade-out cue starts its partner, from the Mixer page.
     pub fade_markers: bool,
@@ -499,6 +649,9 @@ impl Default for Settings {
             bpm_range: TempoRange::default(),
             load_marker: true,
             load_stopped_only: false,
+            remix_one_shot_unquantized: false,
+            remix_autogain: false,
+            remix_auto_save: false,
             key_lock_threads: true,
             music_folders: Vec::new(),
             import_at_start: true,
@@ -509,6 +662,7 @@ impl Default for Settings {
             columns: ListColumn::SHOWN_AT_FIRST.to_vec(),
             check_at_start: false,
             tag_writing: TagWriting::default(),
+            broadcast: BroadcastPrefs::default(),
             autogain: true,
             fade_markers: false,
             external_eq_gain: false,
@@ -663,6 +817,10 @@ impl Settings {
             load_marker: flag(table("decks"), "load_marker").unwrap_or(defaults.load_marker),
             load_stopped_only: flag(table("decks"), "stopped_only")
                 .unwrap_or(defaults.load_stopped_only),
+            remix_one_shot_unquantized: flag(table("remix"), "one_shots_unquantized")
+                .unwrap_or(defaults.remix_one_shot_unquantized),
+            remix_autogain: flag(table("remix"), "autogain").unwrap_or(defaults.remix_autogain),
+            remix_auto_save: flag(table("remix"), "auto_save").unwrap_or(defaults.remix_auto_save),
             key_lock_threads: flag(audio, "key_lock_threads").unwrap_or(defaults.key_lock_threads),
             columns: table("browser")
                 .and_then(|table| table.get("columns"))
@@ -709,6 +867,7 @@ impl Settings {
                 .unwrap_or(defaults.import_at_start),
             check_at_start: flag(table("browser"), "check_at_start")
                 .unwrap_or(defaults.check_at_start),
+            broadcast: read_broadcast(table("broadcast")),
             tag_writing: text(table("browser"), "tag_writing")
                 .and_then(|name| TagWriting::ALL.into_iter().find(|mode| mode.name() == name))
                 .unwrap_or(defaults.tag_writing),
@@ -755,6 +914,7 @@ impl Settings {
                             (!input.is_empty() && !mapping.is_empty()).then(|| Controller {
                                 input,
                                 mapping: PathBuf::from(mapping),
+                                hid: read_hid(entry),
                             })
                         })
                         .take(MAX_CONTROLLERS)
@@ -878,6 +1038,20 @@ impl Settings {
         root.insert("audio".to_owned(), toml::Value::Table(audio));
         root.insert("mixer".to_owned(), toml::Value::Table(mixer));
         root.insert("decks".to_owned(), toml::Value::Table(decks));
+        let mut remix = toml::Table::new();
+        remix.insert(
+            "one_shots_unquantized".to_owned(),
+            toml::Value::Boolean(self.remix_one_shot_unquantized),
+        );
+        remix.insert(
+            "autogain".to_owned(),
+            toml::Value::Boolean(self.remix_autogain),
+        );
+        remix.insert(
+            "auto_save".to_owned(),
+            toml::Value::Boolean(self.remix_auto_save),
+        );
+        root.insert("remix".to_owned(), toml::Value::Table(remix));
         let mut browser = toml::Table::new();
         if let Some(folder) = self.folder.as_ref().and_then(|folder| folder.to_str()) {
             browser.insert("folder".to_owned(), toml::Value::String(folder.to_owned()));
@@ -939,6 +1113,10 @@ impl Settings {
         recorder.insert("split_mb".to_owned(), integer(self.recording_split));
         recorder.insert("loop_decay".to_owned(), integer(self.loop_decay));
         root.insert("recorder".to_owned(), toml::Value::Table(recorder));
+        root.insert(
+            "broadcast".to_owned(),
+            toml::Value::Table(write_broadcast(&self.broadcast)),
+        );
         let mut effects = crate::effects_config::write(&self.effects);
         effects.insert(
             "shown".to_owned(),
@@ -958,6 +1136,9 @@ impl Settings {
                     "mapping".to_owned(),
                     toml::Value::String(controller.mapping.to_str()?.to_owned()),
                 );
+                if let Some(device) = &controller.hid {
+                    entry.insert("hid".to_owned(), write_hid(device));
+                }
                 Some(toml::Value::Table(entry))
             })
             .collect();
@@ -1044,6 +1225,9 @@ mod tests {
             bpm_range: TempoRange::new(90.0, 180.0).unwrap(),
             load_marker: false,
             load_stopped_only: true,
+            remix_one_shot_unquantized: true,
+            remix_autogain: true,
+            remix_auto_save: true,
             key_lock_threads: false,
             music_folders: vec![PathBuf::from("Music"), PathBuf::from("Sets with ñ")],
             import_at_start: false,
@@ -1069,16 +1253,36 @@ mod tests {
                 Controller {
                     input: "Example Controller".to_owned(),
                     mapping: PathBuf::from("example.toml"),
+                    hid: None,
                 },
                 Controller {
                     input: "Second \"Pad\" 2".to_owned(),
                     mapping: PathBuf::from("mappings").join("pad.toml"),
+                    hid: Some(platter_device_io::HidDevice {
+                        name: "Second \"Pad\" 2".to_owned(),
+                        vendor: 0x1234,
+                        product: 0xabcd,
+                        usage_page: 0xff00,
+                        usage: 1,
+                    }),
                 },
             ],
             input: super::InputSettings {
                 device: Some("Line in".to_owned()),
                 aux_level: 0.25,
                 ..super::InputSettings::default()
+            },
+            broadcast: super::BroadcastPrefs {
+                host: "stream.example.org".to_owned(),
+                port: 8010,
+                mount: "/night.opus".to_owned(),
+                user: "dj".to_owned(),
+                kbps: 192,
+                name: "Night ñ".to_owned(),
+                description: "Live".to_owned(),
+                genre: "Techno".to_owned(),
+                url: "https://example.org".to_owned(),
+                public: true,
             },
             clock: super::ClockSettings {
                 output: Some("Clock out".to_owned()),
@@ -1093,6 +1297,31 @@ mod tests {
             Settings::parse(&Settings::default().to_toml()),
             Settings::default()
         );
+    }
+
+    #[test]
+    fn the_broadcast_is_kept_without_its_password_and_cleaned() {
+        let read = Settings::parse(
+            "[broadcast]\nhost = \"  radio.example.org \"\nport = 0\nkbps = 100\n\
+             mount = \"/a\\u0007b\"\npublic = true\npassword = \"hunter2\"\n",
+        );
+        assert_eq!(read.broadcast.host, "radio.example.org");
+        assert_eq!(read.broadcast.port, 8000);
+        assert_eq!(read.broadcast.kbps, 128);
+        assert_eq!(read.broadcast.mount, "/ab");
+        assert!(read.broadcast.public);
+        assert_eq!(read.broadcast.user, "source");
+        // A password found in the file is not read, and none is written.
+        let written = read.to_toml();
+        assert!(!written.contains("hunter2"), "{written}");
+        assert!(!written.contains("password"), "{written}");
+        assert_eq!(super::broadcast_text(&"x".repeat(300)).len(), 256);
+        // What is kept reads back the same.
+        for text in ["\u{7} radio".to_owned(), format!("{} y", "x".repeat(255))] {
+            let kept = super::broadcast_text(&text);
+            assert_eq!(super::broadcast_text(&kept), kept);
+            assert_eq!(kept.trim(), kept);
+        }
     }
 
     #[test]

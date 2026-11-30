@@ -173,6 +173,9 @@ cue 5 loop 30 4.8 Drop
 - Playlists can be kept as favourites, each in a numbered place and in one place at most
   (`docs/behavior/browser.md`, *Favourites*). Deleting a playlist takes it out of the
   favourites.
+- Remix sets are kept beside the playlists, each with a name of 1 to 200 characters and the
+  cells that hold a sample (`docs/behavior/remix-deck.md`, *Remix sets*). Saving a set under a
+  name that is kept already, in any case, replaces it.
 
 ### Smart playlists
 

@@ -16,7 +16,8 @@ use platter_engine::command::{
 use platter_engine::{Command, FxUnit};
 
 use platter_library::{
-    MAX_NAME_CHARS, MAX_RULES, NodeId, RangeField, Rule, SessionId, TagField, parse_rules,
+    MAX_NAME_CHARS, MAX_RULES, NodeId, RangeField, RemixSetId, Rule, SessionId, TagField,
+    parse_rules,
 };
 
 use crate::collection::{TAG_WRITINGS, TagWriting};
@@ -148,8 +149,10 @@ pub enum SettingsPage {
     Sync,
     General,
     Decks,
+    RemixDecks,
     Mixer,
     Recording,
+    Broadcasting,
     Layouts,
     Library,
     Controllers,
@@ -157,14 +160,16 @@ pub enum SettingsPage {
 }
 
 impl SettingsPage {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::Audio,
         Self::Input,
         Self::Sync,
         Self::General,
         Self::Decks,
+        Self::RemixDecks,
         Self::Mixer,
         Self::Recording,
+        Self::Broadcasting,
         Self::Layouts,
         Self::Library,
         Self::Controllers,
@@ -178,8 +183,10 @@ impl SettingsPage {
             Self::Sync => "sync",
             Self::General => "general",
             Self::Decks => "decks",
+            Self::RemixDecks => "remix_decks",
             Self::Mixer => "mixer",
             Self::Recording => "recording",
+            Self::Broadcasting => "broadcasting",
             Self::Layouts => "layouts",
             Self::Library => "library",
             Self::Controllers => "controllers",
@@ -373,6 +380,11 @@ pub enum AppCommand {
         index: usize,
         input: String,
     },
+    /// The controller reads the HID device `device` of the list the page shows.
+    MidiHidSet {
+        index: usize,
+        device: usize,
+    },
     MidiMappingImport {
         index: usize,
         path: PathBuf,
@@ -428,6 +440,40 @@ pub enum AppCommand {
     LoopDecaySet {
         percent: u32,
     },
+    /// The settings of the Broadcasting page: `docs/behavior/broadcasting.md`, *The settings
+    /// page*. The password is held for the session only and its `Debug` hides it
+    /// (`docs/decisions/0048-broadcast-password.md`).
+    BroadcastHostSet {
+        host: String,
+    },
+    BroadcastPortSet {
+        port: u16,
+    },
+    BroadcastMountSet {
+        mount: String,
+    },
+    BroadcastUserSet {
+        user: String,
+    },
+    BroadcastPasswordSet {
+        password: platter_engine::Password,
+    },
+    BroadcastBitrateSet {
+        kbps: u32,
+    },
+    BroadcastNameSet {
+        name: String,
+    },
+    BroadcastDescriptionSet {
+        description: String,
+    },
+    BroadcastGenreSet {
+        genre: String,
+    },
+    BroadcastUrlSet {
+        url: String,
+    },
+    BroadcastPublicToggle,
     /// The music folders of the Library page: `docs/behavior/library.md`.
     MusicFolderAdd {
         path: PathBuf,
@@ -440,6 +486,8 @@ pub enum AppCommand {
     },
     ImportAtStartToggle,
     CheckAtStartToggle,
+    /// Saves the set a remix deck saved or loaded last on each change to its cells.
+    RemixSetAutoSaveToggle,
     /// Sets how the browser writes keys.
     KeyNotationSet {
         notation: KeyNotation,
@@ -518,6 +566,8 @@ pub enum AppCommand {
     },
     /// Hides the earlier sessions under *History*, or shows them.
     BrowserHistoryToggle,
+    /// Shows the remix sets of the library under *Remix sets*, or hides them.
+    BrowserRemixSetsToggle,
     /// Makes a playlist of the tracks played in a session: `docs/behavior/browser.md`,
     /// *History*.
     BrowserHistoryToPlaylist {
@@ -729,6 +779,34 @@ pub enum AppCommand {
         deck: DeckId,
         page: usize,
     },
+    /// Opens the field that names the set of a remix deck to save it.
+    RemixSetName {
+        deck: DeckId,
+    },
+    /// Keeps the cells of a remix deck as the set `name` in the library, in place of a set of
+    /// that name: `docs/behavior/remix-deck.md`, *Remix sets*.
+    RemixSetSave {
+        deck: DeckId,
+        name: String,
+    },
+    /// Loads a remix set of the library into a deck, which becomes a remix deck.
+    RemixSetLoad {
+        deck: DeckId,
+        set: RemixSetId,
+    },
+    /// Deletes a remix set from the library; the files of its samples stay where they are.
+    RemixSetDelete {
+        set: RemixSetId,
+    },
+    /// Writes a remix set as a folder of files, its samples and a manifest, inside a folder.
+    RemixSetExport {
+        set: RemixSetId,
+        path: PathBuf,
+    },
+    /// Keeps the remix set written as files in a folder.
+    RemixSetImport {
+        path: PathBuf,
+    },
     /// Swaps remaining and elapsed time as the large reading of a deck.
     DeckTimeDisplayToggle {
         deck: DeckId,
@@ -788,8 +866,10 @@ const PAGES: &[&str] = &[
     "sync",
     "general",
     "decks",
+    "remix_decks",
     "mixer",
     "recording",
+    "broadcasting",
     "layouts",
     "library",
     "controllers",
@@ -807,7 +887,7 @@ const DECK_PAGES: &[&str] = &["move", "cue", "grid"];
 /// Outputs a device may have, as far as the routing goes.
 pub const MAX_OUTPUTS: u16 = 64;
 const MAX_ROWS: f64 = 1_000_000.0;
-const NODES: &[&str] = &["collection", "preparation", "history"];
+const NODES: &[&str] = &["collection", "preparation", "history", "samples"];
 /// The largest identifier of a playlist or a session: the largest whole number a parameter carries exactly.
 const MAX_NODE_ID: f64 = 9_007_199_254_740_991.0;
 const PLAYLIST: ParamSpec = number("playlist", 1.0, MAX_NODE_ID);
@@ -941,6 +1021,19 @@ pub const WAVE_COLOURS: &[&str] = &["deck", "bands", "mono", "bass"];
 /// The sizes the Recording page splits the files of the mix recorder at, in MiB.
 pub const RECORDING_SPLITS: [u32; 3] = [512, 1024, 2048];
 const SPLIT_NAMES: &[&str] = &["512", "1024", "2048"];
+
+/// The bitrates of the broadcast by name, as `platter_engine::BITRATES` lists them.
+const BITRATE_NAMES: &[&str] = &["64", "96", "128", "192", "256"];
+
+fn bitrate_name(kbps: u32) -> &'static str {
+    match kbps {
+        64 => "64",
+        96 => "96",
+        192 => "192",
+        256 => "256",
+        _ => "128",
+    }
+}
 
 fn split_name(megabytes: u32) -> &'static str {
     match megabytes {
@@ -1250,16 +1343,24 @@ pub enum BrowserNode {
     Preparation,
     /// The history of the session of this run.
     History,
+    /// The samples of the collection: `docs/behavior/remix-deck.md`, *Samples*.
+    Samples,
 }
 
 impl BrowserNode {
-    pub const ALL: [Self; 3] = [Self::Collection, Self::Preparation, Self::History];
+    pub const ALL: [Self; 4] = [
+        Self::Collection,
+        Self::Preparation,
+        Self::History,
+        Self::Samples,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Collection => "collection",
             Self::Preparation => "preparation",
             Self::History => "history",
+            Self::Samples => "samples",
         }
     }
 }
@@ -1400,6 +1501,61 @@ pub const APP_SPECS: &[CommandSpec] = &[
         params: &[number("percent", 0.0, 100.0)],
     },
     CommandSpec {
+        id: "broadcast.host.set",
+        label: "Address of the broadcast server",
+        params: &[text("host")],
+    },
+    CommandSpec {
+        id: "broadcast.port.set",
+        label: "Port of the broadcast server",
+        params: &[number("port", 1.0, 65535.0)],
+    },
+    CommandSpec {
+        id: "broadcast.mount.set",
+        label: "Mount of the broadcast",
+        params: &[text("mount")],
+    },
+    CommandSpec {
+        id: "broadcast.user.set",
+        label: "User of the broadcast server",
+        params: &[text("user")],
+    },
+    CommandSpec {
+        id: "broadcast.password.set",
+        label: "Password of the broadcast server",
+        params: &[text("password")],
+    },
+    CommandSpec {
+        id: "broadcast.bitrate.set",
+        label: "Bitrate of the broadcast",
+        params: &[choice("kbps", BITRATE_NAMES)],
+    },
+    CommandSpec {
+        id: "broadcast.name.set",
+        label: "Name of the stream",
+        params: &[text("name")],
+    },
+    CommandSpec {
+        id: "broadcast.description.set",
+        label: "Description of the stream",
+        params: &[text("description")],
+    },
+    CommandSpec {
+        id: "broadcast.genre.set",
+        label: "Genre of the stream",
+        params: &[text("genre")],
+    },
+    CommandSpec {
+        id: "broadcast.url.set",
+        label: "Web page of the stream",
+        params: &[text("url")],
+    },
+    CommandSpec {
+        id: "broadcast.public.toggle",
+        label: "List the stream in a public directory",
+        params: &[],
+    },
+    CommandSpec {
         id: "app.min_playtime.set",
         label: "Minimum play time",
         params: &[number("seconds", 5.0, 600.0)],
@@ -1434,6 +1590,11 @@ pub const APP_SPECS: &[CommandSpec] = &[
                 kind: ParamKind::Text,
             },
         ],
+    },
+    CommandSpec {
+        id: "midi.hid.set",
+        label: "Set the HID device of a controller",
+        params: &[number("index", 0.0, 7.0), number("device", 0.0, 63.0)],
     },
     CommandSpec {
         id: "midi.mapping.import",
@@ -1511,6 +1672,11 @@ pub const APP_SPECS: &[CommandSpec] = &[
     CommandSpec {
         id: "library.import_at_start.toggle",
         label: "Import the music folders at start",
+        params: &[],
+    },
+    CommandSpec {
+        id: "remix.set.auto_save.toggle",
+        label: "Save remix sets on each change",
         params: &[],
     },
     CommandSpec {
@@ -1671,6 +1837,11 @@ pub const APP_SPECS: &[CommandSpec] = &[
     CommandSpec {
         id: "browser.history.toggle",
         label: "Show or hide the earlier histories",
+        params: &[],
+    },
+    CommandSpec {
+        id: "browser.remix_sets.toggle",
+        label: "Show or hide the remix sets",
         params: &[],
     },
     CommandSpec {
@@ -2009,6 +2180,36 @@ pub const APP_SPECS: &[CommandSpec] = &[
         params: &[DECK, number("page", 1.0, 4.0)],
     },
     CommandSpec {
+        id: "remix.set.name",
+        label: "Name the remix set to save",
+        params: &[DECK],
+    },
+    CommandSpec {
+        id: "remix.set.save",
+        label: "Save the remix set",
+        params: &[DECK, NAME],
+    },
+    CommandSpec {
+        id: "remix.set.load",
+        label: "Load a remix set",
+        params: &[DECK, number("set", 1.0, MAX_NODE_ID)],
+    },
+    CommandSpec {
+        id: "remix.set.delete",
+        label: "Delete a remix set",
+        params: &[number("set", 1.0, MAX_NODE_ID)],
+    },
+    CommandSpec {
+        id: "remix.set.export",
+        label: "Export a remix set to a folder",
+        params: &[number("set", 1.0, MAX_NODE_ID), PATH],
+    },
+    CommandSpec {
+        id: "remix.set.import",
+        label: "Import a remix set from a folder",
+        params: &[PATH],
+    },
+    CommandSpec {
         id: "deck.time_display.toggle",
         label: "Swap remaining and elapsed time",
         params: &[DECK],
@@ -2203,6 +2404,10 @@ impl AppCommand {
                 index: read.index("index")?,
                 input: read.text("input")?.to_owned(),
             },
+            "midi.hid.set" => Self::MidiHidSet {
+                index: read.index("index")?,
+                device: read.index("device")?,
+            },
             "midi.mapping.import" => Self::MidiMappingImport {
                 index: read.index("index")?,
                 path: PathBuf::from(read.text("path")?),
@@ -2246,6 +2451,42 @@ impl AppCommand {
             "recorder.loop_decay.set" => Self::LoopDecaySet {
                 percent: u32::try_from(read.integer("percent")?.clamp(0, 100)).unwrap_or(0),
             },
+            "broadcast.host.set" => Self::BroadcastHostSet {
+                host: read.text("host")?.to_owned(),
+            },
+            "broadcast.port.set" => Self::BroadcastPortSet {
+                port: u16::try_from(read.integer("port")?.clamp(1, 65_535)).unwrap_or(1),
+            },
+            "broadcast.mount.set" => Self::BroadcastMountSet {
+                mount: read.text("mount")?.to_owned(),
+            },
+            "broadcast.user.set" => Self::BroadcastUserSet {
+                user: read.text("user")?.to_owned(),
+            },
+            "broadcast.password.set" => Self::BroadcastPasswordSet {
+                password: platter_engine::Password::new(read.text("password")?),
+            },
+            "broadcast.bitrate.set" => Self::BroadcastBitrateSet {
+                kbps: read.choice(
+                    "kbps",
+                    &platter_engine::BITRATES,
+                    bitrate_name,
+                    "64, 96, 128, 192, 256",
+                )?,
+            },
+            "broadcast.name.set" => Self::BroadcastNameSet {
+                name: read.text("name")?.to_owned(),
+            },
+            "broadcast.description.set" => Self::BroadcastDescriptionSet {
+                description: read.text("description")?.to_owned(),
+            },
+            "broadcast.genre.set" => Self::BroadcastGenreSet {
+                genre: read.text("genre")?.to_owned(),
+            },
+            "broadcast.url.set" => Self::BroadcastUrlSet {
+                url: read.text("url")?.to_owned(),
+            },
+            "broadcast.public.toggle" => Self::BroadcastPublicToggle,
             "recorder.split.set" => Self::RecorderSplitSet {
                 megabytes: read.choice(
                     "megabytes",
@@ -2264,6 +2505,7 @@ impl AppCommand {
                 index: read.index("index")?,
             },
             "library.import_at_start.toggle" => Self::ImportAtStartToggle,
+            "remix.set.auto_save.toggle" => Self::RemixSetAutoSaveToggle,
             "library.check_at_start.toggle" => Self::CheckAtStartToggle,
             "app.analysis_range.set" => Self::AnalysisRangeSet {
                 min: u32::try_from(read.integer("min")?).unwrap_or(0),
@@ -2362,6 +2604,7 @@ impl AppCommand {
                 folder: NodeId::new(read.integer("folder")?),
             },
             "browser.history.toggle" => Self::BrowserHistoryToggle,
+            "browser.remix_sets.toggle" => Self::BrowserRemixSetsToggle,
             "browser.history.to_playlist" => Self::BrowserHistoryToPlaylist {
                 session: SessionId::new(read.integer("session")?),
             },
@@ -2575,6 +2818,25 @@ impl AppCommand {
                 deck: read.deck()?,
                 page: read.index("page")?.saturating_sub(1),
             },
+            "remix.set.name" => Self::RemixSetName { deck: read.deck()? },
+            "remix.set.save" => Self::RemixSetSave {
+                deck: read.deck()?,
+                name: read.name()?,
+            },
+            "remix.set.load" => Self::RemixSetLoad {
+                deck: read.deck()?,
+                set: RemixSetId::new(read.integer("set")?),
+            },
+            "remix.set.delete" => Self::RemixSetDelete {
+                set: RemixSetId::new(read.integer("set")?),
+            },
+            "remix.set.export" => Self::RemixSetExport {
+                set: RemixSetId::new(read.integer("set")?),
+                path: PathBuf::from(read.text("path")?),
+            },
+            "remix.set.import" => Self::RemixSetImport {
+                path: PathBuf::from(read.text("path")?),
+            },
             "deck.time_display.toggle" => Self::DeckTimeDisplayToggle { deck: read.deck()? },
             "deck.notice.dismiss" => Self::DeckNoticeDismiss { deck: read.deck()? },
             "deck.page.set" => Self::DeckPageSet {
@@ -2623,16 +2885,29 @@ impl AppCommand {
             Self::RecorderPrefixSet { .. } => "recorder.prefix.set",
             Self::RecorderSplitSet { .. } => "recorder.split.set",
             Self::LoopDecaySet { .. } => "recorder.loop_decay.set",
+            Self::BroadcastHostSet { .. } => "broadcast.host.set",
+            Self::BroadcastPortSet { .. } => "broadcast.port.set",
+            Self::BroadcastMountSet { .. } => "broadcast.mount.set",
+            Self::BroadcastUserSet { .. } => "broadcast.user.set",
+            Self::BroadcastPasswordSet { .. } => "broadcast.password.set",
+            Self::BroadcastBitrateSet { .. } => "broadcast.bitrate.set",
+            Self::BroadcastNameSet { .. } => "broadcast.name.set",
+            Self::BroadcastDescriptionSet { .. } => "broadcast.description.set",
+            Self::BroadcastGenreSet { .. } => "broadcast.genre.set",
+            Self::BroadcastUrlSet { .. } => "broadcast.url.set",
+            Self::BroadcastPublicToggle => "broadcast.public.toggle",
             Self::MusicFolderAdd { .. } => "library.music_folder.add",
             Self::MusicFolderRemove { .. } => "library.music_folder.remove",
             Self::MusicFolderSelect { .. } => "library.music_folder.select",
             Self::ImportAtStartToggle => "library.import_at_start.toggle",
+            Self::RemixSetAutoSaveToggle => "remix.set.auto_save.toggle",
             Self::CheckAtStartToggle => "library.check_at_start.toggle",
             Self::PreviewLoadSelected => "preview.load_selected",
             Self::MidiControllerAdd => "midi.controller.add",
             Self::MidiControllerRemove { .. } => "midi.controller.remove",
             Self::MidiControllerSelect { .. } => "midi.controller.select",
             Self::MidiInputSet { .. } => "midi.input.set",
+            Self::MidiHidSet { .. } => "midi.hid.set",
             Self::MidiMappingImport { .. } => "midi.mapping.import",
             Self::MidiMappingExport { .. } => "midi.mapping.export",
             Self::MidiBindingSelect { .. } => "midi.binding.select",
@@ -2665,6 +2940,7 @@ impl AppCommand {
             Self::BrowserHistorySelect { .. } => "browser.history.select",
             Self::BrowserFolderToggle { .. } => "browser.folder.toggle",
             Self::BrowserHistoryToggle => "browser.history.toggle",
+            Self::BrowserRemixSetsToggle => "browser.remix_sets.toggle",
             Self::BrowserHistoryToPlaylist { .. } => "browser.history.to_playlist",
             Self::BrowserHistoryExport { .. } => "browser.history.export",
             Self::BrowserHistoryDelete { .. } => "browser.history.delete",
@@ -2728,6 +3004,12 @@ impl AppCommand {
             Self::WaveformZoomOut { .. } => "waveform.zoom.out",
             Self::WaveformStemLanesToggle { .. } => "waveform.stem_lanes.toggle",
             Self::RemixPageSet { .. } => "remix.page.set",
+            Self::RemixSetName { .. } => "remix.set.name",
+            Self::RemixSetSave { .. } => "remix.set.save",
+            Self::RemixSetLoad { .. } => "remix.set.load",
+            Self::RemixSetDelete { .. } => "remix.set.delete",
+            Self::RemixSetExport { .. } => "remix.set.export",
+            Self::RemixSetImport { .. } => "remix.set.import",
             Self::DeckTimeDisplayToggle { .. } => "deck.time_display.toggle",
             Self::DeckNoticeDismiss { .. } => "deck.notice.dismiss",
             Self::DeckPageSet { .. } => "deck.page.set",
@@ -2794,10 +3076,10 @@ mod tests {
     use platter_core::{DeckId, ValueError};
 
     use super::{
-        APP_SPECS, Action, AppCommand, BrowserNode, DECK_LAYOUTS, DETAIL_FIELDS, DeckLayout,
-        DetailField, DetailFields, NEW_ITEMS, NODES, NewItem, PAGES, RECORDING_SPLITS, RULE_FIELDS,
-        RuleField, SORT_COLUMNS, SPLIT_NAMES, SettingsPage, SortColumn, WAVE_COLOURS, WaveColour,
-        split_name,
+        APP_SPECS, Action, AppCommand, BITRATE_NAMES, BrowserNode, DECK_LAYOUTS, DETAIL_FIELDS,
+        DeckLayout, DetailField, DetailFields, NEW_ITEMS, NODES, NewItem, PAGES, RECORDING_SPLITS,
+        RULE_FIELDS, RuleField, SORT_COLUMNS, SPLIT_NAMES, SettingsPage, SortColumn, WAVE_COLOURS,
+        WaveColour, bitrate_name, split_name,
     };
 
     /// Valid arguments for a specification: the first choice, the lower bound, deck A.
@@ -2916,6 +3198,41 @@ mod tests {
         assert_eq!(modes, WAVE_COLOURS);
         let splits: Vec<_> = RECORDING_SPLITS.into_iter().map(split_name).collect();
         assert_eq!(splits, SPLIT_NAMES);
+        let bitrates: Vec<_> = platter_engine::BITRATES
+            .into_iter()
+            .map(bitrate_name)
+            .collect();
+        assert_eq!(bitrates, BITRATE_NAMES);
+    }
+
+    /// `docs/behavior/broadcasting.md`, *The settings page*, and
+    /// `docs/decisions/0048-broadcast-password.md`.
+    #[test]
+    fn the_password_of_the_broadcast_is_read_and_hidden_from_debug() {
+        let args = Args::from([("password".to_owned(), Value::Text("hunter2".to_owned()))]);
+        let Ok(action) = Action::from_args("broadcast.password.set", &args) else {
+            panic!("refused");
+        };
+        assert_eq!(
+            action,
+            Action::App(AppCommand::BroadcastPasswordSet {
+                password: platter_engine::Password::new("hunter2"),
+            })
+        );
+        let shown = format!("{action:?}");
+        assert!(!shown.contains("hunter2"), "{shown}");
+        let port = |port: f64| Args::from([("port".to_owned(), Value::Number(port))]);
+        assert_eq!(
+            Action::from_args("broadcast.port.set", &port(8010.0)),
+            Ok(Action::App(AppCommand::BroadcastPortSet { port: 8010 }))
+        );
+        assert!(Action::from_args("broadcast.port.set", &port(0.0)).is_err());
+        let kbps = |kbps: &str| Args::from([("kbps".to_owned(), Value::Text(kbps.to_owned()))]);
+        assert_eq!(
+            Action::from_args("broadcast.bitrate.set", &kbps("192")),
+            Ok(Action::App(AppCommand::BroadcastBitrateSet { kbps: 192 }))
+        );
+        assert!(Action::from_args("broadcast.bitrate.set", &kbps("100")).is_err());
     }
 
     /// `docs/behavior/interface.md`, *Deck layout*, edge cases.

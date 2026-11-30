@@ -1,10 +1,12 @@
 //! An effect unit as one channel hears it: three slots in group mode, one slot in single mode,
-//! and the dry/wet mix (`docs/behavior/effects.md`). The engine keeps one [`Chain`] per channel
+//! the pattern player in pattern mode (`docs/behavior/pattern-player.md`), and the dry/wet mix
+//! (`docs/behavior/effects.md`). The engine keeps one [`Chain`] per channel
 //! and unit; every chain of a unit reads the same [`UnitValues`]. The mixer effect of a
 //! channel is a [`MixerEffect`].
 
 use platter_core::{SampleRate, ValueError};
 
+use super::pattern::{PatternPlayer, PatternSettings};
 use super::{Controls, Effect, EffectKind, Tempo};
 use crate::Frame;
 use crate::smooth::Smoothed;
@@ -24,15 +26,18 @@ pub enum UnitMode {
     Group,
     /// One effect with three knobs and two keys.
     Single,
+    /// The pattern player: drum sounds in time with the clock over the signal.
+    Pattern,
 }
 
 impl UnitMode {
-    pub const ALL: [Self; 2] = [Self::Group, Self::Single];
+    pub const ALL: [Self; 3] = [Self::Group, Self::Single, Self::Pattern];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Group => "group",
             Self::Single => "single",
+            Self::Pattern => "pattern",
         }
     }
 
@@ -42,7 +47,7 @@ impl UnitMode {
             .find(|mode| mode.name() == text)
             .ok_or(ValueError::UnknownChoice {
                 name: "effect unit mode",
-                expected: "group, single",
+                expected: "group, single, pattern",
             })
     }
 }
@@ -77,6 +82,7 @@ pub struct UnitValues {
     pub dry_wet: f32,
     pub slots: [SlotValues; SLOTS],
     pub single: SingleValues,
+    pub pattern: PatternSettings,
 }
 
 impl Default for UnitValues {
@@ -86,6 +92,7 @@ impl Default for UnitValues {
             dry_wet: DEFAULT_DRY_WET,
             slots: [SlotValues::default(); SLOTS],
             single: SingleValues::default(),
+            pattern: PatternSettings::default(),
         }
     }
 }
@@ -198,8 +205,11 @@ pub struct Chain {
     group: [Slot; SLOTS],
     single: Slot,
     dry_wet: Smoothed,
-    /// Zero in group mode, one in single mode, between the two while the mode changes.
-    single_weight: Smoothed,
+    /// How much of group, single and pattern mode is heard: one of them is one, the others
+    /// zero, and they move between while the mode changes.
+    weights: [Smoothed; 3],
+    /// Boxed with its voices, so the chain stays small.
+    pattern: Box<PatternPlayer>,
 }
 
 impl Chain {
@@ -208,7 +218,8 @@ impl Chain {
             group: std::array::from_fn(|_| Slot::new(rate)),
             single: Slot::new(rate),
             dry_wet: Smoothed::new(DEFAULT_DRY_WET, rate, SWITCH_MS),
-            single_weight: Smoothed::new(0.0, rate, SWITCH_MS),
+            weights: [1.0, 0.0, 0.0].map(|weight| Smoothed::new(weight, rate, SWITCH_MS)),
+            pattern: Box::new(PatternPlayer::new(rate)),
         }
     }
 
@@ -238,14 +249,25 @@ impl Chain {
 
     pub fn process(&mut self, input: Frame, values: &UnitValues, tempo: Tempo) -> Frame {
         self.dry_wet.set(values.dry_wet);
-        self.single_weight.set(match values.mode {
-            UnitMode::Group => 0.0,
-            UnitMode::Single => 1.0,
-        });
+        let mode = UnitMode::ALL
+            .iter()
+            .position(|mode| *mode == values.mode)
+            .unwrap_or(0);
+        for (index, weight) in self.weights.iter_mut().enumerate() {
+            weight.set(if index == mode { 1.0 } else { 0.0 });
+        }
         let dry_wet = self.dry_wet.advance();
-        let weight = self.single_weight.advance();
+        let weights = self.weights.each_mut().map(|weight| weight.advance());
+        // Two changes of mode closer together than a fade leave ramps that do not add up to
+        // one; shared out by their sum, they always do.
+        let total: f32 = weights.iter().sum();
+        let [group, weight, pattern] = if total > 0.0 {
+            weights.map(|weight| weight / total)
+        } else {
+            [1.0, 0.0, 0.0]
+        };
         let mut wet = [0.0; 2];
-        if weight < 1.0 {
+        if group > 0.0 {
             let mut signal = input;
             for (slot, slot_values) in self.group.iter_mut().zip(values.slots.iter()) {
                 let controls = slot.kind().map_or_else(Controls::default, |kind| {
@@ -254,7 +276,7 @@ impl Chain {
                 signal = slot.process(signal, &controls, slot_values.on, tempo);
             }
             for side in 0..2 {
-                wet[side] += (1.0 - weight) * signal[side];
+                wet[side] += group * signal[side];
             }
         }
         if weight > 0.0 {
@@ -266,10 +288,19 @@ impl Chain {
                 wet[side] += weight * signal[side];
             }
         }
-        [
-            input[0] + dry_wet * (wet[0] - input[0]),
-            input[1] + dry_wet * (wet[1] - input[1]),
-        ]
+        // The dry/wet mixes group and single mode only; the pattern player sets its own level.
+        let mixed = group + weight;
+        let mut out = [0.0; 2];
+        for side in 0..2 {
+            out[side] = mixed * input[side] + dry_wet * (wet[side] - mixed * input[side]);
+        }
+        if pattern > 0.0 {
+            let played = self.pattern.process(input, &values.pattern, tempo);
+            for side in 0..2 {
+                out[side] += pattern * played[side];
+            }
+        }
+        out
     }
 }
 

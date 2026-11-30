@@ -12,12 +12,14 @@ use std::path::PathBuf;
 use platter_core::{Bpm, CueKind, DeckId, HotcueSlot, LoopSize, Stem, ValueError};
 use platter_dsp::crossfade::{CrossfaderCurve, CrossfaderSide};
 use platter_dsp::effects::EffectKind;
+use platter_dsp::effects::pattern::{KITS, MAX_PITCH, PATTERNS, STEPS, VOICES};
 use platter_dsp::effects::unit::{SLOTS, UnitMode};
 use platter_dsp::eq::Band;
 use platter_dsp::eq::EqModel;
 use platter_dsp::filter::FilterModel;
 
 use crate::effects::{FxRouting, FxUnit, KEYS, KNOBS, UNITS, index_of};
+use crate::remix::CellRestore;
 pub use crate::rt::MAX_KEY_SHIFT;
 use crate::rt::{
     CELLS as REMIX_CELLS, CellId, CellMode, DeckKind, InputSource, InputTarget, LoopSource, Output,
@@ -383,6 +385,14 @@ pub enum Command {
         at: CellId,
         path: PathBuf,
     },
+    /// Decodes a file of a saved set into a cell, with the settings the set kept for it:
+    /// `docs/behavior/remix-deck.md`, *Remix sets*.
+    RemixCellRestore {
+        deck: DeckId,
+        at: CellId,
+        path: PathBuf,
+        restore: CellRestore,
+    },
     RemixCellClear {
         deck: DeckId,
         at: CellId,
@@ -414,8 +424,23 @@ pub enum Command {
         at: CellId,
         from: DeckId,
     },
+    /// Copies the loop of the loop recorder into the cell.
+    RemixCellCaptureRecorder {
+        deck: DeckId,
+        at: CellId,
+    },
+    /// Whether a one-shot of every remix deck starts at once rather than on the quantize.
+    RemixOneShotQuantizeToggle,
+    /// Whether a sample loaded into a cell gets the gain that brings it to the loudness of
+    /// autogain.
+    RemixAutogainToggle,
     /// A new loop of the slot starts where the one before had reached in its beats.
     RemixSlotPunchToggle {
+        deck: DeckId,
+        slot: usize,
+    },
+    /// The cells of the slot keep their pitch whatever the tempo they play at.
+    RemixSlotKeyLockToggle {
         deck: DeckId,
         slot: usize,
     },
@@ -441,6 +466,18 @@ pub enum Command {
         at: CellId,
         db: f64,
     },
+    /// The pitch of a cell in whole semitones, heard with the key lock of its slot on.
+    RemixCellPitchSet {
+        deck: DeckId,
+        at: CellId,
+        semitones: f64,
+    },
+    /// Where the first beat of the sample of a cell is, in milliseconds after its start.
+    RemixCellGridSet {
+        deck: DeckId,
+        at: CellId,
+        ms: f64,
+    },
     /// Stops the cell of a slot on the next boundary.
     RemixSlotStop {
         deck: DeckId,
@@ -452,6 +489,23 @@ pub enum Command {
         level: f64,
     },
     RemixSlotMuteToggle {
+        deck: DeckId,
+        slot: usize,
+    },
+    /// The filter of a slot, `-1.0..=1.0`: low-pass below the middle, high-pass above it, off at
+    /// zero.
+    RemixSlotFilterSet {
+        deck: DeckId,
+        slot: usize,
+        position: f64,
+    },
+    /// Sends the slot through the effects of its channel, or around them.
+    RemixSlotFxSendToggle {
+        deck: DeckId,
+        slot: usize,
+    },
+    /// Sends the slot to the headphones, or takes it out.
+    RemixSlotCueToggle {
         deck: DeckId,
         slot: usize,
     },
@@ -523,6 +577,47 @@ pub enum Command {
     },
     FxSingleToggle {
         unit: FxUnit,
+    },
+    /// Starts the pattern player of a unit on its next step, or stops it:
+    /// `docs/behavior/pattern-player.md`.
+    FxPatternPlayToggle {
+        unit: FxUnit,
+    },
+    /// The kit of the pattern player, from 0.
+    FxPatternKitSet {
+        unit: FxUnit,
+        kit: usize,
+    },
+    /// Loads a pattern, from 0: its steps replace those of the unit.
+    FxPatternSelect {
+        unit: FxUnit,
+        pattern: usize,
+    },
+    /// Switches one step, from 0, of one voice, from 0.
+    FxPatternStepToggle {
+        unit: FxUnit,
+        voice: usize,
+        step: usize,
+    },
+    /// The level of the sounds, `0.0..=1.0`.
+    FxPatternVolumeSet {
+        unit: FxUnit,
+        level: f64,
+    },
+    /// The pitch of every voice, in semitones.
+    FxPatternPitchSet {
+        unit: FxUnit,
+        semitones: f64,
+    },
+    /// How long the sounds ring, `0.0..=1.0`.
+    FxPatternDecaySet {
+        unit: FxUnit,
+        amount: f64,
+    },
+    /// How far each kick ducks the signal the unit takes, `0.0..=1.0`.
+    FxPatternDuckSet {
+        unit: FxUnit,
+        amount: f64,
     },
     /// Puts the channel through the unit, or takes it out.
     MixerFxAssignToggle {
@@ -643,6 +738,9 @@ pub enum Command {
     RecorderToggle,
     /// Closes the file of the recording and goes on in a new one, without losing a frame.
     RecorderCut,
+    /// Starts sending the mix to the server set for the broadcast, or stops it:
+    /// `docs/behavior/broadcasting.md`.
+    BroadcastToggle,
     /// The mix recorder records the internal mix, or the input routed to the recorders.
     RecorderSourceSet {
         external: bool,
@@ -745,9 +843,14 @@ const REMIX_SLOT: ParamSpec = number("slot", 1.0, REMIX_SLOTS as f64);
 const REMIX_CELL: ParamSpec = number("cell", 1.0, REMIX_CELLS as f64);
 const CELL_MODES: &[&str] = &["loop", "one_shot"];
 const TRIGGER_MODES: &[&str] = &["latch", "gate"];
+const PLAY_DIRECTIONS: &[&str] = &["forward", "reverse"];
 const QUANTIZE_SIZES: &[&str] = &["none", "1", "2", "4", "8", "16"];
 /// The most the gain of a cell moves either way, in decibels.
 pub const MAX_CELL_GAIN_DB: f64 = 12.0;
+/// Semitones the pitch of a remix cell moves by, up or down.
+pub const MAX_CELL_PITCH: f64 = 12.0;
+/// Milliseconds the grid of a remix cell moves by, either way.
+pub const MAX_CELL_GRID_MS: f64 = 1000.0;
 const INPUT_TARGETS: &[&str] = &[
     "deck_a", "deck_b", "deck_c", "deck_d", "aux", "recorder", "fx_send",
 ];
@@ -760,7 +863,7 @@ const EQ_MODELS: &[&str] = &["smooth", "soft", "isolator", "steep"];
 const FILTER_MODELS: &[&str] = &["gentle", "steep", "ladder"];
 const UNIT: ParamSpec = number("unit", 1.0, UNITS as f64);
 const FX_SLOT: ParamSpec = number("slot", 1.0, SLOTS as f64);
-const UNIT_MODES: &[&str] = &["group", "single"];
+const UNIT_MODES: &[&str] = &["group", "single", "pattern"];
 const ROUTINGS: &[&str] = &["insert", "post_fader", "send"];
 /// The effects of a unit, and `none` for an empty place.
 pub const UNIT_EFFECTS: &[&str] = &[
@@ -1440,6 +1543,32 @@ pub const SPECS: &[CommandSpec] = &[
         params: &[DECK, REMIX_SLOT, REMIX_CELL, path("path")],
     },
     CommandSpec {
+        id: "remix.cell.restore",
+        label: "Load a cell of a remix set",
+        params: &[
+            DECK,
+            REMIX_SLOT,
+            REMIX_CELL,
+            path("path"),
+            ParamSpec {
+                name: "mode",
+                kind: ParamKind::Choice(CELL_MODES),
+            },
+            number("bpm", 0.0, Bpm::MAX),
+            number("db", -MAX_CELL_GAIN_DB, MAX_CELL_GAIN_DB),
+            ParamSpec {
+                name: "trigger",
+                kind: ParamKind::Choice(TRIGGER_MODES),
+            },
+            ParamSpec {
+                name: "play",
+                kind: ParamKind::Choice(PLAY_DIRECTIONS),
+            },
+            number("semitones", -MAX_CELL_PITCH, MAX_CELL_PITCH),
+            number("grid_ms", -MAX_CELL_GRID_MS, MAX_CELL_GRID_MS),
+        ],
+    },
+    CommandSpec {
         id: "remix.cell.clear",
         label: "Empty a cell",
         params: &[DECK, REMIX_SLOT, REMIX_CELL],
@@ -1486,8 +1615,28 @@ pub const SPECS: &[CommandSpec] = &[
         ],
     },
     CommandSpec {
+        id: "remix.cell.capture.recorder",
+        label: "Capture the loop recorder into a cell",
+        params: &[DECK, REMIX_SLOT, REMIX_CELL],
+    },
+    CommandSpec {
+        id: "remix.one_shot_quantize.toggle",
+        label: "One-shots ignore the quantize",
+        params: &[],
+    },
+    CommandSpec {
+        id: "remix.autogain.toggle",
+        label: "Autogain of samples on loading",
+        params: &[],
+    },
+    CommandSpec {
         id: "remix.slot.punch.toggle",
         label: "Punch mode of a slot",
+        params: &[DECK, REMIX_SLOT],
+    },
+    CommandSpec {
+        id: "remix.slot.keylock.toggle",
+        label: "Key lock of a slot",
         params: &[DECK, REMIX_SLOT],
     },
     CommandSpec {
@@ -1529,6 +1678,26 @@ pub const SPECS: &[CommandSpec] = &[
         ],
     },
     CommandSpec {
+        id: "remix.cell.pitch.set",
+        label: "Pitch of a cell",
+        params: &[
+            DECK,
+            REMIX_SLOT,
+            REMIX_CELL,
+            number("semitones", -MAX_CELL_PITCH, MAX_CELL_PITCH),
+        ],
+    },
+    CommandSpec {
+        id: "remix.cell.grid.set",
+        label: "Move the grid of a cell",
+        params: &[
+            DECK,
+            REMIX_SLOT,
+            REMIX_CELL,
+            number("ms", -MAX_CELL_GRID_MS, MAX_CELL_GRID_MS),
+        ],
+    },
+    CommandSpec {
         id: "remix.slot.stop",
         label: "Stop a slot",
         params: &[DECK, REMIX_SLOT],
@@ -1541,6 +1710,21 @@ pub const SPECS: &[CommandSpec] = &[
     CommandSpec {
         id: "remix.slot.mute.toggle",
         label: "Mute a slot",
+        params: &[DECK, REMIX_SLOT],
+    },
+    CommandSpec {
+        id: "remix.slot.filter.set",
+        label: "Filter of a slot",
+        params: &[DECK, REMIX_SLOT, number("position", -1.0, 1.0)],
+    },
+    CommandSpec {
+        id: "remix.slot.fx_send.toggle",
+        label: "Send a slot to the effects",
+        params: &[DECK, REMIX_SLOT],
+    },
+    CommandSpec {
+        id: "remix.slot.cue.toggle",
+        label: "Hear a slot in the headphones",
         params: &[DECK, REMIX_SLOT],
     },
     CommandSpec {
@@ -1693,6 +1877,53 @@ pub const SPECS: &[CommandSpec] = &[
         id: "fx.single.toggle",
         label: "Switch the effect of single mode",
         params: &[UNIT],
+    },
+    CommandSpec {
+        id: "fx.pattern.play.toggle",
+        label: "Play the pattern",
+        params: &[UNIT],
+    },
+    CommandSpec {
+        id: "fx.pattern.kit.set",
+        label: "Choose the kit of the pattern player",
+        params: &[UNIT, number("kit", 1.0, KITS.len() as f64)],
+    },
+    CommandSpec {
+        id: "fx.pattern.select",
+        label: "Load a pattern",
+        params: &[UNIT, number("pattern", 1.0, PATTERNS.len() as f64)],
+    },
+    CommandSpec {
+        id: "fx.pattern.step.toggle",
+        label: "Switch a step of the pattern",
+        params: &[
+            UNIT,
+            number("voice", 1.0, VOICES as f64),
+            number("step", 1.0, STEPS as f64),
+        ],
+    },
+    CommandSpec {
+        id: "fx.pattern.volume.set",
+        label: "Set the volume of the pattern player",
+        params: &[UNIT, number("level", 0.0, 1.0)],
+    },
+    CommandSpec {
+        id: "fx.pattern.pitch.set",
+        label: "Set the pitch of the pattern player",
+        params: &[
+            UNIT,
+            number("semitones", -MAX_PITCH as f64, MAX_PITCH as f64),
+        ],
+    },
+    CommandSpec {
+        id: "fx.pattern.decay.set",
+        label: "Set the decay of the pattern player",
+        params: &[UNIT, number("amount", 0.0, 1.0)],
+    },
+    CommandSpec {
+        id: "fx.pattern.duck.set",
+        label: "Set the ducking of the pattern player",
+        params: &[UNIT, number("amount", 0.0, 1.0)],
     },
     CommandSpec {
         id: "mixer.fx_assign.toggle",
@@ -1888,6 +2119,11 @@ pub const SPECS: &[CommandSpec] = &[
     CommandSpec {
         id: "recorder.cut",
         label: "Cut the recording into a new file",
+        params: &[],
+    },
+    CommandSpec {
+        id: "broadcast.toggle",
+        label: "Broadcast the mix",
         params: &[],
     },
     CommandSpec {
@@ -2143,6 +2379,23 @@ impl Reader<'_> {
             slot: self.index("slot", REMIX_SLOTS)?,
             cell: self.index("cell", REMIX_CELLS)?,
         })
+    }
+
+    /// The place of the value of `param` among `choices`.
+    fn choice(
+        &self,
+        param: &'static str,
+        choices: &'static [&'static str],
+        expected: &'static str,
+    ) -> Result<usize, CommandError> {
+        let text = self.text(param)?;
+        choices
+            .iter()
+            .position(|choice| *choice == text)
+            .ok_or(CommandError::Value(ValueError::UnknownChoice {
+                name: param,
+                expected,
+            }))
     }
 
     fn cell_mode(&self) -> Result<CellMode, CommandError> {
@@ -2456,6 +2709,7 @@ impl Command {
             "global.fade_markers.toggle" => Self::GlobalFadeMarkersToggle,
             "recorder.toggle" => Self::RecorderToggle,
             "recorder.cut" => Self::RecorderCut,
+            "broadcast.toggle" => Self::BroadcastToggle,
             "recorder.source.set" => Self::RecorderSourceSet {
                 external: match read.text("source")? {
                     "internal" => false,
@@ -2689,6 +2943,28 @@ impl Command {
                 deck: read.deck()?,
                 at: read.cell()?,
             },
+            "remix.cell.restore" => Self::RemixCellRestore {
+                deck: read.deck()?,
+                at: read.cell()?,
+                path: PathBuf::from(read.text("path")?),
+                restore: CellRestore {
+                    mode: read.cell_mode()?,
+                    // A tempo of 0 is a cell that plays at its own speed.
+                    bpm: {
+                        let bpm = read.number("bpm")?;
+                        if bpm == 0.0 {
+                            None
+                        } else {
+                            Some(Bpm::new(bpm)?)
+                        }
+                    },
+                    gain_db: read.number("db")?,
+                    gate: read.choice("trigger", TRIGGER_MODES, "latch, gate")? == 1,
+                    reverse: read.choice("play", PLAY_DIRECTIONS, "forward, reverse")? == 1,
+                    pitch: read.number("semitones")?,
+                    grid_ms: read.number("grid_ms")?,
+                },
+            },
             "remix.cell.trigger" => Self::RemixCellTrigger {
                 deck: read.deck()?,
                 at: read.cell()?,
@@ -2720,7 +2996,17 @@ impl Command {
                 at: read.cell()?,
                 from: DeckId::parse(read.text("from")?)?,
             },
+            "remix.cell.capture.recorder" => Self::RemixCellCaptureRecorder {
+                deck: read.deck()?,
+                at: read.cell()?,
+            },
+            "remix.one_shot_quantize.toggle" => Self::RemixOneShotQuantizeToggle,
+            "remix.autogain.toggle" => Self::RemixAutogainToggle,
             "remix.slot.punch.toggle" => Self::RemixSlotPunchToggle {
+                deck: read.deck()?,
+                slot: read.index("slot", REMIX_SLOTS)?,
+            },
+            "remix.slot.keylock.toggle" => Self::RemixSlotKeyLockToggle {
                 deck: read.deck()?,
                 slot: read.index("slot", REMIX_SLOTS)?,
             },
@@ -2743,6 +3029,16 @@ impl Command {
                 at: read.cell()?,
                 db: read.number("db")?,
             },
+            "remix.cell.pitch.set" => Self::RemixCellPitchSet {
+                deck: read.deck()?,
+                at: read.cell()?,
+                semitones: read.number("semitones")?,
+            },
+            "remix.cell.grid.set" => Self::RemixCellGridSet {
+                deck: read.deck()?,
+                at: read.cell()?,
+                ms: read.number("ms")?,
+            },
             "remix.slot.stop" => Self::RemixSlotStop {
                 deck: read.deck()?,
                 slot: read.index("slot", REMIX_SLOTS)?,
@@ -2753,6 +3049,19 @@ impl Command {
                 level: read.number("level")?,
             },
             "remix.slot.mute.toggle" => Self::RemixSlotMuteToggle {
+                deck: read.deck()?,
+                slot: read.index("slot", REMIX_SLOTS)?,
+            },
+            "remix.slot.filter.set" => Self::RemixSlotFilterSet {
+                deck: read.deck()?,
+                slot: read.index("slot", REMIX_SLOTS)?,
+                position: read.number("position")?,
+            },
+            "remix.slot.fx_send.toggle" => Self::RemixSlotFxSendToggle {
+                deck: read.deck()?,
+                slot: read.index("slot", REMIX_SLOTS)?,
+            },
+            "remix.slot.cue.toggle" => Self::RemixSlotCueToggle {
                 deck: read.deck()?,
                 slot: read.index("slot", REMIX_SLOTS)?,
             },
@@ -2814,6 +3123,36 @@ impl Command {
                 key: read.index("key", KEYS)?,
             },
             "fx.single.toggle" => Self::FxSingleToggle { unit: read.unit()? },
+            "fx.pattern.play.toggle" => Self::FxPatternPlayToggle { unit: read.unit()? },
+            "fx.pattern.kit.set" => Self::FxPatternKitSet {
+                unit: read.unit()?,
+                kit: read.index("kit", KITS.len())?,
+            },
+            "fx.pattern.select" => Self::FxPatternSelect {
+                unit: read.unit()?,
+                pattern: read.index("pattern", PATTERNS.len())?,
+            },
+            "fx.pattern.step.toggle" => Self::FxPatternStepToggle {
+                unit: read.unit()?,
+                voice: read.index("voice", VOICES)?,
+                step: read.index("step", STEPS)?,
+            },
+            "fx.pattern.volume.set" => Self::FxPatternVolumeSet {
+                unit: read.unit()?,
+                level: read.number("level")?,
+            },
+            "fx.pattern.pitch.set" => Self::FxPatternPitchSet {
+                unit: read.unit()?,
+                semitones: read.number("semitones")?,
+            },
+            "fx.pattern.decay.set" => Self::FxPatternDecaySet {
+                unit: read.unit()?,
+                amount: read.number("amount")?,
+            },
+            "fx.pattern.duck.set" => Self::FxPatternDuckSet {
+                unit: read.unit()?,
+                amount: read.number("amount")?,
+            },
             "mixer.fx_assign.toggle" => Self::MixerFxAssignToggle {
                 deck: read.deck()?,
                 unit: read.unit()?,
@@ -2915,19 +3254,29 @@ impl Command {
             Self::DeckTypeSet { .. } => "deck.type.set",
             Self::RemixCellLoad { .. } => "remix.cell.load",
             Self::RemixCellClear { .. } => "remix.cell.clear",
+            Self::RemixCellRestore { .. } => "remix.cell.restore",
             Self::RemixCellTrigger { .. } => "remix.cell.trigger",
             Self::RemixCellModeSet { .. } => "remix.cell.mode.set",
             Self::RemixCellRelease { .. } => "remix.cell.release",
             Self::RemixCellTriggerModeSet { .. } => "remix.cell.trigger_mode.set",
             Self::RemixCellReverseToggle { .. } => "remix.cell.reverse.toggle",
             Self::RemixCellCapture { .. } => "remix.cell.capture",
+            Self::RemixCellCaptureRecorder { .. } => "remix.cell.capture.recorder",
+            Self::RemixOneShotQuantizeToggle => "remix.one_shot_quantize.toggle",
+            Self::RemixAutogainToggle => "remix.autogain.toggle",
             Self::RemixSlotPunchToggle { .. } => "remix.slot.punch.toggle",
+            Self::RemixSlotKeyLockToggle { .. } => "remix.slot.keylock.toggle",
             Self::RemixCellBpmSet { .. } => "remix.cell.bpm.set",
             Self::RemixCellBpmClear { .. } => "remix.cell.bpm.clear",
             Self::RemixCellGainSet { .. } => "remix.cell.gain.set",
+            Self::RemixCellPitchSet { .. } => "remix.cell.pitch.set",
+            Self::RemixCellGridSet { .. } => "remix.cell.grid.set",
             Self::RemixSlotStop { .. } => "remix.slot.stop",
             Self::RemixSlotVolumeSet { .. } => "remix.slot.volume.set",
             Self::RemixSlotMuteToggle { .. } => "remix.slot.mute.toggle",
+            Self::RemixSlotFilterSet { .. } => "remix.slot.filter.set",
+            Self::RemixSlotFxSendToggle { .. } => "remix.slot.fx_send.toggle",
+            Self::RemixSlotCueToggle { .. } => "remix.slot.cue.toggle",
             Self::RemixQuantizeSet { .. } => "remix.quantize.set",
             Self::InputRoutingSet { .. } => "input.routing.set",
             Self::FxUnitModeSet { .. } => "fx.unit.mode.set",
@@ -2943,6 +3292,14 @@ impl Command {
             Self::FxSingleKnobSet { .. } => "fx.single.knob.set",
             Self::FxSingleKeyToggle { .. } => "fx.single.key.toggle",
             Self::FxSingleToggle { .. } => "fx.single.toggle",
+            Self::FxPatternPlayToggle { .. } => "fx.pattern.play.toggle",
+            Self::FxPatternKitSet { .. } => "fx.pattern.kit.set",
+            Self::FxPatternSelect { .. } => "fx.pattern.select",
+            Self::FxPatternStepToggle { .. } => "fx.pattern.step.toggle",
+            Self::FxPatternVolumeSet { .. } => "fx.pattern.volume.set",
+            Self::FxPatternPitchSet { .. } => "fx.pattern.pitch.set",
+            Self::FxPatternDecaySet { .. } => "fx.pattern.decay.set",
+            Self::FxPatternDuckSet { .. } => "fx.pattern.duck.set",
             Self::MixerFxAssignToggle { .. } => "mixer.fx_assign.toggle",
             Self::MixerEffectSelect { .. } => "mixer.effect.select",
             Self::MixerEffectSet { .. } => "mixer.effect.set",
@@ -2977,6 +3334,7 @@ impl Command {
             Self::GlobalQuantizeToggle => "global.quantize.toggle",
             Self::RecorderToggle => "recorder.toggle",
             Self::RecorderCut => "recorder.cut",
+            Self::BroadcastToggle => "broadcast.toggle",
             Self::RecorderSourceSet { .. } => "recorder.source.set",
             Self::LoopRecorderRecord => "loop_recorder.record",
             Self::LoopRecorderPlay => "loop_recorder.play",

@@ -9,7 +9,14 @@ use egui::emath::GuiRounding as _;
 use egui::{CornerRadius, Key, Rect, Sense};
 use platter_core::DeckId;
 use platter_engine::Command;
-use platter_library::{MAX_RULES, NodeId, parse_rules};
+use platter_library::{MAX_RULES, NodeId, RemixSetId, parse_rules};
+
+/// The remix set a deck last saved, by the name it was saved under, or loaded, by the set.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RemixSetShown {
+    Name(String),
+    Id(RemixSetId),
+}
 
 use crate::command::{
     Action, AppCommand, DeckLayout, DeckPage, DeckSize, DetailField, DetailFields, DetailsThen,
@@ -63,6 +70,12 @@ pub struct ViewState {
     pub deck_page: [DeckPage; DeckId::COUNT],
     /// The page of the cells each remix deck shows, from 0.
     pub remix_page: [usize; DeckId::COUNT],
+    /// How many times the field that names the set of each remix deck was opened, and the
+    /// count when a save last closed it: the field shows while the first is ahead. Escape or a
+    /// press elsewhere closes it in the panel, which sends nothing.
+    pub remix_naming: [(u32, u32); DeckId::COUNT],
+    /// The remix set each deck last saved or loaded, which its header names.
+    pub remix_set: [Option<RemixSetShown>; DeckId::COUNT],
     /// The hotcues of each deck are in the mapping mode: the next one pressed takes the
     /// selected cue.
     pub cue_map: [bool; DeckId::COUNT],
@@ -96,6 +109,8 @@ impl Default for ViewState {
             stem_lanes: [false; DeckId::COUNT],
             deck_page: [DeckPage::default(); DeckId::COUNT],
             remix_page: [0; DeckId::COUNT],
+            remix_naming: [(0, 0); DeckId::COUNT],
+            remix_set: Default::default(),
             cue_map: [false; DeckId::COUNT],
             meters: [MeterMemory::default(); MeterId::ALL.len()],
             browser: BrowserMemory::default(),
@@ -332,6 +347,18 @@ impl Shell {
             AppCommand::DeckPageSet { deck, page } => state.deck_page[deck.index()] = *page,
             AppCommand::RemixPageSet { deck, page } => {
                 state.remix_page[deck.index()] = (*page).min(crate::panels::remix::PAGES - 1);
+            }
+            AppCommand::RemixSetName { deck } => {
+                let naming = &mut state.remix_naming[deck.index()];
+                naming.0 = naming.0.wrapping_add(1);
+            }
+            AppCommand::RemixSetSave { deck, name } => {
+                let naming = &mut state.remix_naming[deck.index()];
+                naming.1 = naming.0;
+                state.remix_set[deck.index()] = Some(RemixSetShown::Name(name.clone()));
+            }
+            AppCommand::RemixSetLoad { deck, set } => {
+                state.remix_set[deck.index()] = Some(RemixSetShown::Id(*set));
             }
             AppCommand::DeckCueMapToggle { deck } => state.cue_map[deck.index()] ^= true,
             AppCommand::MixerClipReset { meter } => state.meters[meter.index()].reset_clip(),

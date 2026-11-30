@@ -17,6 +17,7 @@ use platter_core::{
 };
 use platter_decode::{Container, DecodeError, DecodedAudio, Tags, decode_file};
 use platter_dsp::crossfade::{CrossfaderCurve, CrossfaderSide};
+use platter_dsp::effects::pattern::{KITS, MAX_PITCH, PATTERNS, STEPS, VOICES};
 use platter_dsp::effects::unit::Place;
 use platter_dsp::effects::{Controls, DEFAULT_AMOUNT, Effect, EffectKind};
 use platter_dsp::eq::{Band, EqModel, band_gain};
@@ -24,22 +25,26 @@ use platter_dsp::filter::FilterModel;
 use platter_dsp::stretch::Stretch;
 
 use crate::analyser::{Analyser, PlatterAnalyser, TrackAnalysis};
+use crate::broadcast::{BroadcastSettings, BroadcastSnapshot, Broadcaster, offered};
 use crate::command::{
     CROSSFADER_STEP, ClockMode, Command, CrossfaderDirection, CueStep, Direction, MAX_BPM_STEP,
-    MAX_CEILING_DB, MAX_CELL_GAIN_DB, MAX_CHANNEL_GAIN_DB, MAX_DRIVE_DB, MAX_FADE_BEATS,
-    MAX_HEADPHONE_GAIN_DB, MAX_KEY_SHIFT, MAX_MARKER_MOVE_SECONDS, MAX_MASTER_GAIN_DB, MAX_NUDGE,
-    MAX_RELEASE_MS, MAX_SEEK_SECONDS, MIN_CEILING_DB, MIN_FADE_BEATS, MIN_RELEASE_MS, MixerMode,
-    MoveMode, MoveSize, SizeStep, SyncMode,
+    MAX_CEILING_DB, MAX_CELL_GAIN_DB, MAX_CELL_GRID_MS, MAX_CELL_PITCH, MAX_CHANNEL_GAIN_DB,
+    MAX_DRIVE_DB, MAX_FADE_BEATS, MAX_HEADPHONE_GAIN_DB, MAX_KEY_SHIFT, MAX_MARKER_MOVE_SECONDS,
+    MAX_MASTER_GAIN_DB, MAX_NUDGE, MAX_RELEASE_MS, MAX_SEEK_SECONDS, MIN_CEILING_DB,
+    MIN_FADE_BEATS, MIN_RELEASE_MS, MixerMode, MoveMode, MoveSize, SizeStep, SyncMode,
 };
-use crate::effects::{EffectControls, FxUnit, UnitControls};
+use crate::effects::{EffectControls, FxUnit, UnitControls, index_of};
 use crate::peaks::WaveformPeaks;
 use crate::recorder::{MIN_SPLIT_BYTES, Recorder, RecorderSnapshot, RecordingNames, SPLIT_BYTES};
-use crate::remix::{DecodedSample, RemixControl, RemixSnapshot, capture_sample, decode_sample};
+use crate::remix::{
+    CellRestore, DecodedSample, RemixControl, RemixSnapshot, capture_sample, decode_sample,
+    loop_sample,
+};
 use crate::rt::{
     self, COMMAND_CAPACITY, CROSSFADER_SIDES, CellId, CellSettings, ControlEnds, CueEdit, DeckKind,
     DeckStems, DeckTrack, GridEdit, INPUT_CHANNELS, InputFeed, InputSource, InputTarget, LOOP_BARS,
-    LoopEdit, LoopPart, LoopPhase, LoopSource, LoopState, Processor, RtCommand, Span, StemSettings,
-    Stretcher, TrackAudio,
+    LoopCopy, LoopEdit, LoopPart, LoopPhase, LoopSource, LoopState, Processor, RtCommand, Span,
+    StemSettings, Stretcher, TrackAudio,
 };
 use crate::stretch::TrackStretch;
 use crate::stretch_pool::StretchPool;
@@ -101,6 +106,11 @@ pub enum Event {
     RecordingFailed {
         message: String,
     },
+    /// The broadcast could not start, or stopped by itself, for this reason:
+    /// `docs/behavior/broadcasting.md`.
+    BroadcastFailed {
+        message: String,
+    },
 }
 
 #[derive(Debug)]
@@ -118,6 +128,11 @@ pub enum EngineError {
     ExternalMixer,
     /// The deck to capture from has no track, or neither a loop nor a tempo to size one.
     NothingToCapture,
+    /// The loop recorder holds no loop it can give whole: nothing is recorded, or a pass or an
+    /// overdub is under way.
+    NoLoopToCapture,
+    /// Nothing says which server the broadcast goes to.
+    NoBroadcastServer,
 }
 
 impl fmt::Display for EngineError {
@@ -133,6 +148,10 @@ impl fmt::Display for EngineError {
             Self::NothingToCapture => {
                 f.write_str("the deck has no track, or neither a loop nor a tempo to capture")
             }
+            Self::NoLoopToCapture => {
+                f.write_str("the loop recorder has no finished loop to capture")
+            }
+            Self::NoBroadcastServer => f.write_str("no server is set for the broadcast"),
         }
     }
 }
@@ -431,6 +450,10 @@ pub struct Snapshot {
     pub load_marker: bool,
     /// A deck crossing a fade-out cue starts its partner: `docs/behavior/auto-mix.md`.
     pub fade_markers: bool,
+    /// A one-shot of a remix deck starts at once: `docs/behavior/remix-deck.md`.
+    pub remix_one_shot_unquantized: bool,
+    /// A sample loaded into a cell gets the gain of autogain: `docs/behavior/remix-deck.md`.
+    pub remix_autogain: bool,
     pub preview: PreviewSnapshot,
     pub mixer: MixerControls,
     /// The effect units and the mixer effects: `docs/behavior/effects.md`.
@@ -445,6 +468,7 @@ pub struct Snapshot {
     pub recorder: RecorderSnapshot,
     pub loop_recorder: LoopRecorderSnapshot,
     pub input: InputSnapshot,
+    pub broadcast: BroadcastSnapshot,
 }
 
 /// What the processor reads of the input device: `docs/behavior/live-input.md`.
@@ -662,6 +686,12 @@ pub struct Engine {
     load_marker: bool,
     /// A deck crossing a fade-out cue starts its partner from its fade-in cue.
     fade_markers: bool,
+    /// A one-shot of a remix deck starts at once rather than on the quantize.
+    remix_one_shot_unquantized: bool,
+    /// A sample loaded into a cell gets the gain of autogain.
+    remix_autogain: bool,
+    /// Where a captured sample is written, so a set can name its file.
+    samples_folder: Option<PathBuf>,
     /// Where each playing deck was at the last poll, to see a fade-out cue being crossed.
     marker_positions: [Option<f64>; DeckId::COUNT],
     clock_tap: TapTempo,
@@ -683,6 +713,7 @@ pub struct Engine {
     stem_recall: Option<StemRecall>,
     recorder: Recorder,
     loop_recorder: LoopControls,
+    broadcaster: Broadcaster,
     rate: SampleRate,
 }
 
@@ -796,6 +827,12 @@ impl Engine {
         self.stem_recall = Some(recall);
     }
 
+    /// Sets the folder a captured sample is written to, so a remix set can name its file:
+    /// `docs/decisions/0049-remix-sets.md`. Without one a capture has no file.
+    pub fn set_samples_folder(&mut self, folder: Option<PathBuf>) {
+        self.samples_folder = folder;
+    }
+
     /// Sets where each recording goes and how it is named. Without it `recorder.toggle` is
     /// refused.
     pub fn set_recording_names(&mut self, names: RecordingNames) {
@@ -807,6 +844,20 @@ impl Engine {
     /// *Split*. A recording that runs keeps the size it started with.
     pub fn set_recording_split(&mut self, bytes: u64) {
         self.recorder.split_bytes = bytes.clamp(MIN_SPLIT_BYTES, SPLIT_BYTES);
+    }
+
+    /// Sets the server the broadcast goes to and its bitrate, one of
+    /// [`platter_broadcast::BITRATES`]: `docs/behavior/broadcasting.md`. A broadcast on air
+    /// keeps the settings it started with.
+    pub fn set_broadcast(&mut self, settings: BroadcastSettings) -> Result<(), EngineError> {
+        if !offered(settings.kbps) {
+            return Err(EngineError::Value(ValueError::UnknownChoice {
+                name: "bitrate",
+                expected: "64, 96, 128, 192, 256",
+            }));
+        }
+        self.broadcaster.settings = Some(settings);
+        Ok(())
     }
 
     /// Sets the share of the loop an overdub takes away on each pass, 0 to 1:
@@ -836,7 +887,8 @@ impl Engine {
 
     /// As [`Self::new`], with another analysis of the loaded tracks.
     pub fn with_analyser(rate: SampleRate, analyser: Arc<dyn Analyser>) -> (Self, Processor) {
-        let (ends, recorded, processor) = rt::channel(rate);
+        let (mut ends, recorded, processor) = rt::channel(rate);
+        let broadcast = ends.broadcast.take();
         let (load_reports, finished_loads) = channel();
         let engine = Self {
             ends,
@@ -853,6 +905,9 @@ impl Engine {
             external_clock: false,
             load_marker: true,
             fade_markers: false,
+            remix_one_shot_unquantized: false,
+            remix_autogain: false,
+            samples_folder: None,
             marker_positions: [None; DeckId::COUNT],
             clock_tap: TapTempo::default(),
             crossfading: false,
@@ -867,6 +922,7 @@ impl Engine {
             stem_recall: None,
             recorder: Recorder::new(recorded),
             loop_recorder: LoopControls::default(),
+            broadcaster: Broadcaster::new(broadcast),
             rate,
         };
         let mut engine = engine;
@@ -893,6 +949,8 @@ impl Engine {
             external: previous.recorder.external,
         });
         engine.recorder.external = previous.recorder.external;
+        // Nor is a broadcast: it ends with the engine; where it goes is kept.
+        engine.broadcaster.settings = previous.broadcaster.settings.clone();
         // The loop is lost with the engine; its settings are not.
         for command in previous.loop_recorder.as_commands() {
             let _ = engine.send(command);
@@ -974,6 +1032,9 @@ impl Engine {
         engine.external_clock = previous.external_clock;
         engine.load_marker = previous.load_marker;
         engine.fade_markers = previous.fade_markers;
+        engine.remix_one_shot_unquantized = previous.remix_one_shot_unquantized;
+        engine.remix_autogain = previous.remix_autogain;
+        engine.samples_folder = previous.samples_folder.clone();
         // A fresh queue has room for all of it: see `docs/decisions/0033-effect-chain.md`.
         let _ = engine.replay_effects(&previous.effects);
         (engine, processor)
@@ -995,6 +1056,14 @@ impl Engine {
             | Command::DeckStemSendToggle { .. }) => self.dispatch_stem(stem),
             Command::GlobalLoadMarkerToggle => {
                 self.load_marker = !self.load_marker;
+                Ok(())
+            }
+            Command::RemixOneShotQuantizeToggle => {
+                self.remix_one_shot_unquantized = !self.remix_one_shot_unquantized;
+                Ok(())
+            }
+            Command::RemixAutogainToggle => {
+                self.remix_autogain = !self.remix_autogain;
                 Ok(())
             }
             Command::GlobalFadeMarkersToggle => {
@@ -1315,6 +1384,9 @@ impl Engine {
                 self.recorder.external = external;
                 return Ok(());
             }
+            Command::BroadcastToggle => {
+                return self.broadcaster.toggle(self.rate, &mut self.ends.commands);
+            }
             Command::RecorderCut => {
                 self.recorder.cut();
                 return Ok(());
@@ -1573,21 +1645,37 @@ impl Engine {
             | Command::MixerFxAssignToggle { .. }
             | Command::MixerEffectSelect { .. }
             | Command::MixerEffectSet { .. }) => self.dispatch_effects(effect)?,
+            pattern @ (Command::FxPatternPlayToggle { .. }
+            | Command::FxPatternKitSet { .. }
+            | Command::FxPatternSelect { .. }
+            | Command::FxPatternStepToggle { .. }
+            | Command::FxPatternVolumeSet { .. }
+            | Command::FxPatternPitchSet { .. }
+            | Command::FxPatternDecaySet { .. }
+            | Command::FxPatternDuckSet { .. }) => self.dispatch_pattern(pattern)?,
             remix @ (Command::RemixCellLoad { .. }
+            | Command::RemixCellRestore { .. }
             | Command::RemixCellClear { .. }
             | Command::RemixCellTrigger { .. }
             | Command::RemixCellRelease { .. }
             | Command::RemixCellTriggerModeSet { .. }
             | Command::RemixCellReverseToggle { .. }
             | Command::RemixCellCapture { .. }
+            | Command::RemixCellCaptureRecorder { .. }
             | Command::RemixSlotPunchToggle { .. }
+            | Command::RemixSlotKeyLockToggle { .. }
             | Command::RemixCellModeSet { .. }
             | Command::RemixCellBpmSet { .. }
             | Command::RemixCellBpmClear { .. }
             | Command::RemixCellGainSet { .. }
+            | Command::RemixCellPitchSet { .. }
+            | Command::RemixCellGridSet { .. }
             | Command::RemixSlotStop { .. }
             | Command::RemixSlotVolumeSet { .. }
             | Command::RemixSlotMuteToggle { .. }
+            | Command::RemixSlotFilterSet { .. }
+            | Command::RemixSlotFxSendToggle { .. }
+            | Command::RemixSlotCueToggle { .. }
             | Command::RemixQuantizeSet { .. }) => self.dispatch_remix(remix)?,
             // Every other command is handled before this point.
             _ => {}
@@ -1740,30 +1828,53 @@ impl Engine {
 
     /// Frees, on this thread, the audio the processor has stopped using.
     fn collect_retired(&mut self) {
-        while self.ends.retired.pop().is_ok() {
+        let mut copies = Vec::new();
+        while let Ok(rt::Retired(_, _, _, copy, _)) = self.ends.retired.pop() {
             self.swaps_in_flight = self.swaps_in_flight.saturating_sub(1);
+            copies.extend(copy);
+        }
+        for copy in copies {
+            self.finish_loop_capture(*copy);
         }
     }
 
     /// Applies a command of a remix deck: `docs/behavior/remix-deck.md`.
     fn dispatch_remix(&mut self, command: Command) -> Result<(), EngineError> {
         match command {
-            Command::RemixCellLoad { deck, at, path } => self.start_remix_load(deck, at, path)?,
-            Command::RemixCellClear { deck, at } => {
-                let control = &mut self.decks[deck.index()].remix;
-                // A decode still running for the cell is forgotten.
-                control.generations[at.slot][at.cell] += 1;
-                control.shown.loading[at.slot][at.cell] = false;
-                self.send_effect_swap(RtCommand::RemixLoad {
+            Command::RemixCellLoad { deck, at, path } => {
+                self.start_remix_load(deck, at, path, None)?;
+            }
+            Command::RemixCellRestore {
+                deck,
+                at,
+                path,
+                restore,
+            } => {
+                ValueError::check("db", restore.gain_db, -MAX_CELL_GAIN_DB, MAX_CELL_GAIN_DB)?;
+                ValueError::check("semitones", restore.pitch, -MAX_CELL_PITCH, MAX_CELL_PITCH)?;
+                ValueError::check(
+                    "grid_ms",
+                    restore.grid_ms,
+                    -MAX_CELL_GRID_MS,
+                    MAX_CELL_GRID_MS,
+                )?;
+                // The cell of a set holds its own sample or none: what it held goes first, so
+                // a file that cannot be read leaves it empty.
+                self.clear_cell(deck, at)?;
+                self.start_remix_load(deck, at, path, Some(restore))?;
+            }
+            Command::RemixCellClear { deck, at } => self.clear_cell(deck, at)?,
+            Command::RemixCellTrigger { deck, at } => {
+                // A one-shot starts at once while the preference asks for it.
+                let one_shot = self.decks[deck.index()].remix.shown.cells[at.slot][at.cell]
+                    .as_ref()
+                    .is_some_and(|cell| cell.mode == rt::CellMode::OneShot);
+                let quantized = !(one_shot && self.remix_one_shot_unquantized);
+                self.send(RtCommand::RemixTrigger {
                     deck,
                     at,
-                    audio: None,
-                    settings: CellSettings::default(),
+                    quantized,
                 })?;
-                self.decks[deck.index()].remix.shown.cells[at.slot][at.cell] = None;
-            }
-            Command::RemixCellTrigger { deck, at } => {
-                self.send(RtCommand::RemixTrigger { deck, at })?;
             }
             Command::RemixCellRelease { deck, at } => {
                 self.send(RtCommand::RemixRelease { deck, at })?;
@@ -1775,10 +1886,19 @@ impl Engine {
                 self.update_cell(deck, at, |cell| cell.reverse = !cell.reverse)?;
             }
             Command::RemixCellCapture { deck, at, from } => self.start_capture(deck, at, from)?,
+            Command::RemixCellCaptureRecorder { deck, at } => self.start_loop_capture(deck, at)?,
             Command::RemixSlotPunchToggle { deck, slot } => {
                 let on = !self.decks[deck.index()].remix.shown.punch[slot];
                 self.send(RtCommand::RemixPunch { deck, slot, on })?;
                 self.decks[deck.index()].remix.shown.punch[slot] = on;
+            }
+            Command::RemixSlotKeyLockToggle { deck, slot } => {
+                let on = !self.decks[deck.index()].remix.shown.key_lock[slot];
+                if on && self.decks[deck.index()].remix.parts[slot].is_none() {
+                    self.give_slot_stretch(deck, slot)?;
+                }
+                self.send(RtCommand::RemixKeyLock { deck, slot, on })?;
+                self.decks[deck.index()].remix.shown.key_lock[slot] = on;
             }
             Command::RemixCellModeSet { deck, at, mode } => {
                 self.update_cell(deck, at, |cell| cell.mode = mode)?;
@@ -1792,6 +1912,20 @@ impl Engine {
             Command::RemixCellGainSet { deck, at, db } => {
                 let db = ValueError::check("db", db, -MAX_CELL_GAIN_DB, MAX_CELL_GAIN_DB)?;
                 self.update_cell(deck, at, |cell| cell.gain_db = db)?;
+            }
+            Command::RemixCellPitchSet {
+                deck,
+                at,
+                semitones,
+            } => {
+                let semitones =
+                    ValueError::check("semitones", semitones, -MAX_CELL_PITCH, MAX_CELL_PITCH)?;
+                // The manual moves the pitch of a cell in semitone steps.
+                self.update_cell(deck, at, |cell| cell.pitch = semitones.round())?;
+            }
+            Command::RemixCellGridSet { deck, at, ms } => {
+                let ms = ValueError::check("ms", ms, -MAX_CELL_GRID_MS, MAX_CELL_GRID_MS)?;
+                self.update_cell(deck, at, |cell| cell.grid_ms = ms)?;
             }
             Command::RemixSlotStop { deck, slot } => {
                 self.send(RtCommand::RemixStop { deck, slot })?;
@@ -1809,6 +1943,29 @@ impl Engine {
                 let on = !self.decks[deck.index()].remix.shown.muted[slot];
                 self.send(RtCommand::RemixMute { deck, slot, on })?;
                 self.decks[deck.index()].remix.shown.muted[slot] = on;
+            }
+            Command::RemixSlotFilterSet {
+                deck,
+                slot,
+                position,
+            } => {
+                let position = ValueError::check("position", position, -1.0, 1.0)?;
+                self.send(RtCommand::RemixFilter {
+                    deck,
+                    slot,
+                    position: position as f32,
+                })?;
+                self.decks[deck.index()].remix.shown.filter[slot] = position;
+            }
+            Command::RemixSlotFxSendToggle { deck, slot } => {
+                let on = !self.decks[deck.index()].remix.shown.fx_send[slot];
+                self.send(RtCommand::RemixFxSend { deck, slot, on })?;
+                self.decks[deck.index()].remix.shown.fx_send[slot] = on;
+            }
+            Command::RemixSlotCueToggle { deck, slot } => {
+                let on = !self.decks[deck.index()].remix.shown.cue[slot];
+                self.send(RtCommand::RemixCue { deck, slot, on })?;
+                self.decks[deck.index()].remix.shown.cue[slot] = on;
             }
             Command::RemixQuantizeSet { deck, beats } => {
                 self.send(RtCommand::RemixQuantize { deck, beats })?;
@@ -1868,10 +2025,12 @@ impl Engine {
         control.generations[at.slot][at.cell] += 1;
         let generation = control.generations[at.slot][at.cell];
         let reports = self.load_reports.clone();
+        let folder = self.samples_folder.clone();
         std::thread::Builder::new()
             .name("platter-capture".to_owned())
             .spawn(move || {
-                let result = capture_sample(&audio, &info, start, seconds, bpm).map(Box::new);
+                let result = capture_sample(&audio, &info, start, seconds, bpm, folder.as_deref())
+                    .map(Box::new);
                 // The engine may be gone by now; then nobody waits for the result.
                 let _ = reports.send(LoadResult::Remix {
                     deck,
@@ -1886,12 +2045,134 @@ impl Engine {
         Ok(())
     }
 
+    /// Copies the loop of the loop recorder into a cell: the processor fills a buffer
+    /// allocated here a chunk per block and hands it back, and [`Self::finish_loop_capture`]
+    /// loads it. Refused while there is no loop to take whole.
+    fn start_loop_capture(&mut self, deck: DeckId, at: CellId) -> Result<(), EngineError> {
+        let code = u8::try_from(self.ends.shared.loop_phase.get()).unwrap_or(0);
+        if !matches!(
+            LoopPhase::from_code(code),
+            LoopPhase::Playing | LoopPhase::Paused
+        ) {
+            return Err(EngineError::NoLoopToCapture);
+        }
+        let control = &mut self.decks[deck.index()].remix;
+        control.generations[at.slot][at.cell] += 1;
+        let generation = control.generations[at.slot][at.cell];
+        let copy = Box::new(LoopCopy::new(self.rate, deck, at, generation));
+        self.send_effect_swap(RtCommand::LoopCapture { copy })?;
+        self.decks[deck.index()].remix.shown.loading[at.slot][at.cell] = true;
+        Ok(())
+    }
+
+    /// Loads a copy of the loop recorder that came back into its cell, or reports why it could
+    /// not be taken.
+    fn finish_loop_capture(&mut self, copy: LoopCopy) {
+        let LoopCopy {
+            deck,
+            at,
+            generation,
+            samples,
+            whole,
+            bpm,
+        } = copy;
+        // The copy is finished like a load, which counts it out.
+        self.loads_running += 1;
+        if !whole {
+            let refused = Err(
+                "the loop recorder holds no loop, or it changed while it was copied".to_owned(),
+            );
+            if let Some(event) = self.finish_remix(deck, at, generation, refused) {
+                self.later_events.push(event);
+            }
+            return;
+        }
+        // Writing the file takes the disk, so the sample is made on a worker.
+        let reports = self.load_reports.clone();
+        let folder = self.samples_folder.clone();
+        let rate = self.rate;
+        let spawned = std::thread::Builder::new()
+            .name("platter-capture".to_owned())
+            .spawn(move || {
+                let result = loop_sample(rate, samples, bpm, folder.as_deref()).map(Box::new);
+                // The engine may be gone by now; then nobody waits for the result.
+                let _ = reports.send(LoadResult::Remix {
+                    deck,
+                    at,
+                    generation,
+                    result,
+                });
+            });
+        if let Err(error) = spawned
+            && let Some(event) = self.finish_remix(
+                deck,
+                at,
+                generation,
+                Err(EngineError::Worker(error).to_string()),
+            )
+        {
+            self.later_events.push(event);
+        }
+    }
+
+    /// Gives a slot the stretch its key lock plays the cells through, on a worker of key lock.
+    /// Without the workers, a preference of the Audio page, the slot has none and plays its
+    /// cells at the pitch of their speed: sixteen stretches do not fit on the audio thread.
+    fn give_slot_stretch(&mut self, deck: DeckId, slot: usize) -> Result<(), EngineError> {
+        let Some(pool) = self.stretch_pool.clone() else {
+            return Ok(());
+        };
+        let Some(stretch) = TrackStretch::for_samples(self.rate) else {
+            return Ok(());
+        };
+        let Some((remote, parts)) = pool.adopt_parts(Box::new(stretch), rt::CELLS) else {
+            return Ok(());
+        };
+        self.send_effect_swap(RtCommand::RemixStretch {
+            deck,
+            slot,
+            stretch: Some(Stretcher(Box::new(remote))),
+        })?;
+        let control = &mut self.decks[deck.index()].remix;
+        control.parts[slot] = Some(parts);
+        for cell in 0..rt::CELLS {
+            if let Some(at) = CellId::new(slot, cell) {
+                control.feed(at);
+            }
+        }
+        Ok(())
+    }
+
+    /// Empties a cell, stopping it with the fade, and forgets a decode still running for it.
+    /// An empty cell that loads nothing is left as it is.
+    fn clear_cell(&mut self, deck: DeckId, at: CellId) -> Result<(), EngineError> {
+        let control = &mut self.decks[deck.index()].remix;
+        control.generations[at.slot][at.cell] += 1;
+        let empty = control.shown.cells[at.slot][at.cell].is_none();
+        control.shown.loading[at.slot][at.cell] = false;
+        if empty {
+            return Ok(());
+        }
+        self.send_effect_swap(RtCommand::RemixLoad {
+            deck,
+            at,
+            audio: None,
+            settings: CellSettings::default(),
+        })?;
+        let control = &mut self.decks[deck.index()].remix;
+        control.shown.cells[at.slot][at.cell] = None;
+        control.audio[at.slot][at.cell] = None;
+        control.feed(at);
+        Ok(())
+    }
+
     /// Decodes `path` for a cell on a worker thread of its own.
     fn start_remix_load(
         &mut self,
         deck: DeckId,
         at: CellId,
         path: PathBuf,
+        restore: Option<CellRestore>,
     ) -> Result<(), EngineError> {
         let control = &mut self.decks[deck.index()].remix;
         control.generations[at.slot][at.cell] += 1;
@@ -1899,11 +2180,18 @@ impl Engine {
         let reports = self.load_reports.clone();
         let analyser = Arc::clone(&self.analyser);
         let recall = self.recall.clone();
+        let autogain = self.remix_autogain;
         std::thread::Builder::new()
             .name("platter-sample".to_owned())
             .spawn(move || {
                 let memory = recall.as_ref().and_then(|recall| recall(&path));
-                let result = decode_sample(&path, memory, analyser.as_ref()).map(Box::new);
+                let analyser = restore.is_none().then_some(analyser.as_ref());
+                let result = decode_sample(&path, memory, analyser, autogain).map(|mut sample| {
+                    if let Some(restore) = restore {
+                        sample.info.restore(restore);
+                    }
+                    Box::new(sample)
+                });
                 // The engine may be gone by now; then nobody waits for the result.
                 let _ = reports.send(LoadResult::Remix {
                     deck,
@@ -1937,6 +2225,7 @@ impl Engine {
             Err(message) => return failed(message),
         };
         let settings = sample.info.settings();
+        let audio = sample.audio.clone();
         if let Err(error) = self.send_effect_swap(RtCommand::RemixLoad {
             deck,
             at,
@@ -1945,7 +2234,10 @@ impl Engine {
         }) {
             return failed(error.to_string());
         }
-        self.decks[deck.index()].remix.shown.cells[at.slot][at.cell] = Some(sample.info);
+        let control = &mut self.decks[deck.index()].remix;
+        control.shown.cells[at.slot][at.cell] = Some(sample.info);
+        control.audio[at.slot][at.cell] = Some(audio);
+        control.feed(at);
         None
     }
 
@@ -2048,6 +2340,60 @@ impl Engine {
                 })?;
                 self.effects.mixer[deck.index()].amount = position;
                 Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Applies a command of the pattern player of a unit: `docs/behavior/pattern-player.md`.
+    fn dispatch_pattern(&mut self, command: Command) -> Result<(), EngineError> {
+        let unit_value = |name, value: f64| ValueError::check(name, value, 0.0, 1.0);
+        // An index of a command built in code is refused as its parameter, counted from 1, is.
+        let numbered = |name, index: usize, count| index_of(name, index as f64 + 1.0, count);
+        match command {
+            Command::FxPatternPlayToggle { unit } => self.update_unit(unit, |controls| {
+                controls.values.pattern.playing = !controls.values.pattern.playing;
+            }),
+            Command::FxPatternKitSet { unit, kit } => {
+                let kit = numbered("kit", kit, KITS.len())?;
+                self.update_unit(unit, |controls| controls.values.pattern.kit = kit)
+            }
+            Command::FxPatternSelect { unit, pattern } => {
+                let pattern = numbered("pattern", pattern, PATTERNS.len())?;
+                let Some(chosen) = PATTERNS.get(pattern) else {
+                    return Ok(());
+                };
+                let steps = chosen.steps;
+                self.update_unit(unit, |controls| {
+                    controls.pattern = pattern;
+                    controls.values.pattern.steps = steps;
+                })
+            }
+            Command::FxPatternStepToggle { unit, voice, step } => {
+                let voice = numbered("voice", voice, VOICES)?;
+                let step = numbered("step", step, STEPS)?;
+                self.update_unit(unit, |controls| {
+                    if let Some(steps) = controls.values.pattern.steps.get_mut(voice) {
+                        *steps ^= 1 << step;
+                    }
+                })
+            }
+            Command::FxPatternVolumeSet { unit, level } => {
+                let level = unit_value("level", level)? as f32;
+                self.update_unit(unit, |controls| controls.values.pattern.volume = level)
+            }
+            Command::FxPatternPitchSet { unit, semitones } => {
+                let max = f64::from(MAX_PITCH);
+                let semitones = ValueError::check("semitones", semitones, -max, max)? as f32;
+                self.update_unit(unit, |controls| controls.values.pattern.pitch = semitones)
+            }
+            Command::FxPatternDecaySet { unit, amount } => {
+                let amount = unit_value("amount", amount)? as f32;
+                self.update_unit(unit, |controls| controls.values.pattern.decay = amount)
+            }
+            Command::FxPatternDuckSet { unit, amount } => {
+                let amount = unit_value("amount", amount)? as f32;
+                self.update_unit(unit, |controls| controls.values.pattern.duck = amount)
             }
             _ => Ok(()),
         }
@@ -2371,6 +2717,9 @@ impl Engine {
     /// what frees the audio of replaced tracks.
     pub fn poll(&mut self) -> Vec<Event> {
         self.collect_retired();
+        for deck in &mut self.decks {
+            deck.remix.feed_unsent();
+        }
         self.send_pending_analyses();
         self.take_reports();
         self.follow_fade_markers();
@@ -2382,6 +2731,7 @@ impl Engine {
         let dropped = self.ends.shared.recorder_dropped.get();
         self.recorder
             .poll(&mut self.ends.commands, dropped, &mut events);
+        self.broadcaster.poll(&mut self.ends.commands, &mut events);
         events
     }
 
@@ -2677,6 +3027,7 @@ impl Engine {
             limiter_gain: shared.limiter_gain.get(),
             maximiser_gain: shared.maximiser_gain.get(),
             recorder: self.recorder.snapshot(shared, self.rate),
+            broadcast: self.broadcaster.snapshot(shared, self.rate),
             loop_recorder: LoopRecorderSnapshot {
                 phase: LoopPhase::from_code(u8::try_from(shared.loop_phase.get()).unwrap_or(0)),
                 bars: self.loop_recorder.bars,
@@ -2698,6 +3049,8 @@ impl Engine {
             },
             load_marker: self.load_marker,
             fade_markers: self.fade_markers,
+            remix_one_shot_unquantized: self.remix_one_shot_unquantized,
+            remix_autogain: self.remix_autogain,
             preview: PreviewSnapshot {
                 track: self.preview.track.clone(),
                 peaks: self.preview.peaks.clone(),
