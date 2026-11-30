@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0](https://github.com/gabichuuuuu/Platter-DJ/compare/v0.8.0...v0.9.0) - 2026-11-30
+
+### Added
+
+- *(ui-egui, engine, platter)* edit the grid and tempo of remix cells and list their samples ([#98](https://github.com/gabichuuuuu/Platter-DJ/pull/98))
+- *(platter)* light the keys of a HID controller from its mapping ([#97](https://github.com/gabichuuuuu/Platter-DJ/pull/97))
+- *(platter)* save a remix set again on each change with auto-save ([#95](https://github.com/gabichuuuuu/Platter-DJ/pull/95))
+- *(library)* keep the pitch of the cells of a remix set ([#93](https://github.com/gabichuuuuu/Platter-DJ/pull/93))
+- *(engine)* shift the pitch of a remix cell by semitones under key lock ([#91](https://github.com/gabichuuuuu/Platter-DJ/pull/91))
+- *(ui-egui)* save and load remix sets from the header of a remix deck ([#88](https://github.com/gabichuuuuu/Platter-DJ/pull/88))
+- *(platter)* learn the controls of a HID controller ([#85](https://github.com/gabichuuuuu/Platter-DJ/pull/85))
+- *(platter)* read a HID device chosen in the controller manager ([#84](https://github.com/gabichuuuuu/Platter-DJ/pull/84))
+- *(ui-egui)* add the Remix Decks page of the preferences ([#83](https://github.com/gabichuuuuu/Platter-DJ/pull/83))
+- *(ui-egui)* add the Broadcasting page of the preferences ([#81](https://github.com/gabichuuuuu/Platter-DJ/pull/81))
+- *(dsp)* add the pattern player as a mode of an effect unit ([#79](https://github.com/gabichuuuuu/Platter-DJ/pull/79))
+- *(broadcast)* send the mix to an Icecast server on air ([#78](https://github.com/gabichuuuuu/Platter-DJ/pull/78))
+- *(engine)* keep the pitch of the cells of a remix slot with key lock ([#90](https://github.com/gabichuuuuu/Platter-DJ/pull/90))
+- *(engine)* name the file of each remix cell and restore cells of a set ([#87](https://github.com/gabichuuuuu/Platter-DJ/pull/87))
+- *(engine)* capture the loop recorder into a remix cell ([#82](https://github.com/gabichuuuuu/Platter-DJ/pull/82))
+- *(engine)* add the filter, effect send and cue of a remix slot ([#80](https://github.com/gabichuuuuu/Platter-DJ/pull/80))
+- *(library)* keep remix sets in the library ([#86](https://github.com/gabichuuuuu/Platter-DJ/pull/86))
+- *(ui-egui)* polish the header, the deck and the mixer ([#101](https://github.com/gabichuuuuu/Platter-DJ/pull/101))
+- *(ui-egui)* export a remix set as a folder and import it back ([#96](https://github.com/gabichuuuuu/Platter-DJ/pull/96))
+- *(ui-egui)* list the remix sets in the tree of the browser ([#94](https://github.com/gabichuuuuu/Platter-DJ/pull/94))
+
+### Chore
+
+- update Cargo.lock dependencies
+
+### Fixed
+
+- *(engine)* empty a cell of a set before its file loads, without an analysis ([#89](https://github.com/gabichuuuuu/Platter-DJ/pull/89))
+- *(engine)* start the stretch of a remix slot again from where its cell is ([#92](https://github.com/gabichuuuuu/Platter-DJ/pull/92))
+
 ## [0.8.0](https://github.com/gabichuuuuu/Platter-DJ/compare/v0.7.0...v0.8.0) - 2026-11-22
 
 ### Added
