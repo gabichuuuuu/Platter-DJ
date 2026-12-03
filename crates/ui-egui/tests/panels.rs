@@ -3075,8 +3075,8 @@ fn the_remix_decks_page_switches_its_two_preferences() {
 }
 
 /// The context menu of a cell that holds a sample sets its mode, latch or gate, direction,
-/// pitch, grid and tempo, captures from the other decks and the loop recorder and clears it; that of an
-/// empty cell only captures.
+/// gain, pitch, grid and tempo, captures from the other decks and the loop recorder and clears it;
+/// that of an empty cell only captures.
 #[test]
 fn the_menu_of_a_cell_offers_what_applies_to_it() {
     let menu_of = |index: usize| {
@@ -3091,11 +3091,26 @@ fn the_menu_of_a_cell_offers_what_applies_to_it() {
             .collect();
         (stage, commands)
     };
-    let (_, full) = menu_of(0);
+    let (mut stage, full) = menu_of(0);
+    // `docs/behavior/remix-deck.md`, *Gain of a cell*: from 0 dB the first item sets +1 dB.
+    let gain = stage
+        .controls()
+        .into_iter()
+        .find(|control| control.command == "remix.cell.gain.set")
+        .unwrap();
+    assert_eq!(
+        stage.click(gain.rect.center()),
+        vec![Action::Engine(Command::RemixCellGainSet {
+            deck: DeckId::B,
+            at: CellId::new(0, 0).unwrap(),
+            db: 1.0,
+        })]
+    );
     for command in [
         "remix.cell.mode.set",
         "remix.cell.trigger_mode.set",
         "remix.cell.reverse.toggle",
+        "remix.cell.gain.set",
         "remix.cell.pitch.set",
         "remix.cell.grid.set",
         "remix.cell.bpm.set",
