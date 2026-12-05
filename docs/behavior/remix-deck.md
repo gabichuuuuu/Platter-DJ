@@ -269,9 +269,9 @@ another set names them or they are short.
   the quantize, and the mute, punch, stop, effect send, cue, filter and volume of each slot. A cell acts while it is pressed,
   Shift and a press on the cell a slot plays stops the slot, a track dropped on a cell loads into it
   and the context menu of a cell sets its mode, latch or gate and direction, captures from another
-  deck or the loop recorder and clears it. The tempo and the gain of a cell have no control on the screen yet; they are
-  set by commands. An empty cell takes no keyboard focus, so its menu, which offers the captures,
-  opens with the pointer only.
+  deck or the loop recorder and clears it, and moves its gain, pitch, grid and tempo. An empty
+  cell takes no keyboard focus, so its menu, which offers the captures, opens with the pointer
+  only.
 - **The master clock is the tempo of the deck.** The manual gives a remix deck a tempo of its own and
   sync to the tempo master; Platter's remix deck has no tempo control and follows the clock, which a
   deck that is the tempo master drives. A remix deck is never the tempo master.
@@ -295,6 +295,13 @@ another set names them or they are short.
   cell and heard only while the key lock of its slot is on; off, the cell plays at the pitch of its
   speed. A set keeps it; the key lock of the slot is not part of a set, so a cell loaded with a
   pitch plays at the pitch of its speed until the key lock of its slot is on.
+- **Gain of a cell.** The manual, *Overview*, *Advanced Panel on the Remix Deck*, and *Advanced
+  Usage Tutorials*, *Creating Remix Sets* (read again 3 Dec 2026), sets the gain of a sample with a
+  knob of the Advanced panel, so that samples recorded at different levels sound alike, and names
+  no range or step. Platter has no Advanced panel: the menu of a cell takes its gain to the next
+  whole decibel up or down, within -12 to 12 dB (`remix.cell.gain.set`), so a gain that autogain
+  gave on loading, such as -3.7 dB, goes to -3 or -4 and on to 0. Each item names the gain it sets;
+  the cell shows no reading of it.
 - **The effect send starts off.** The manual gives each slot a send to the effect units and does
   not say how it starts. Platter keeps a slot out of the effects until its FX key is on, so an
   effect switched on for a track does not reach a sample by surprise; before this key existed every
