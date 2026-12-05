@@ -33,7 +33,7 @@ futures-lite = "2.6.1"
 # Compiles libopus with cmake and a C compiler: docs/decisions/0046-broadcast-encoding.md.
 opus = "0.4.0"
 eframe = { version = "0.37.0", default-features = false, features = ["wayland", "wgpu", "x11"] }
-egui = { version = "0.37.0", default-features = false }
+egui = { version = "0.38.0", default-features = false }
 proptest = "1.12.0"
 rtrb = "0.4.1"
 # The SQLite of the library is compiled from source: the same version on every platform.
