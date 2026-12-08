@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0](https://github.com/gabichuuuuu/Platter-DJ/compare/v0.9.0...v0.10.0) - 2026-12-08
+
+### Added
+
+- *(ui-egui)* step the gain of a remix cell from its menu ([#107](https://github.com/gabichuuuuu/Platter-DJ/pull/107))
+
+### Chore
+
+- update Cargo.lock dependencies
+
 ## [0.9.0](https://github.com/gabichuuuuu/Platter-DJ/compare/v0.8.0...v0.9.0) - 2026-11-30
 
 ### Added
