@@ -11,8 +11,8 @@ use egui::{
 };
 use platter_core::{Bpm, DeckId};
 use platter_engine::{
-    CellId, CellInfo, CellMode, Command, MAX_CELL_GRID_MS, MAX_CELL_PITCH, REMIX_QUANTIZE_BEATS,
-    RemixSnapshot,
+    CellId, CellInfo, CellMode, Command, MAX_CELL_GAIN_DB, MAX_CELL_GRID_MS, MAX_CELL_PITCH,
+    REMIX_QUANTIZE_BEATS, RemixSnapshot,
 };
 
 use crate::command::{Action, AppCommand};
@@ -702,8 +702,9 @@ fn drop_on_cell(cx: &mut Cx<'_>, rect: Rect, deck: DeckId, at: CellId, key_id: I
     }
 }
 
-/// The context menu of a cell: its mode, latch or gate, reverse, the captures from the other
-/// decks and from the loop recorder, and Clear. An empty cell offers the captures only.
+/// The context menu of a cell: its mode, latch or gate, reverse, its gain, pitch, grid and tempo,
+/// the captures from the other decks and from the loop recorder, and Clear. An empty cell offers
+/// the captures only.
 fn cell_menu(
     cx: &mut Cx<'_>,
     response: &egui::Response,
@@ -747,6 +748,14 @@ fn cell_menu(
             (from, texts.format("remix.capture", &[("deck", &letter)]))
         })
         .collect();
+    let gains: Vec<(f64, String)> = info
+        .map(|info| {
+            gain_steps(info.gain_db)
+                .into_iter()
+                .map(|(to, key)| (to, texts.format(key, &[("db", &format::decibels(to))])))
+                .collect()
+        })
+        .unwrap_or_default();
     // A semitone up and down, within the range; heard with the key lock of the slot on.
     let pitches: Vec<(f64, String)> = info
         .map(|info| {
@@ -806,6 +815,12 @@ fn cell_menu(
             }),
             action: Some(Command::RemixCellReverseToggle { deck, at }.into()),
         });
+        for (db, label) in &gains {
+            items.push(Item {
+                label,
+                action: Some(Command::RemixCellGainSet { deck, at, db: *db }.into()),
+            });
+        }
         for (semitones, label) in &pitches {
             items.push(Item {
                 label,
@@ -874,6 +889,21 @@ fn cell_menu(
     if !outcome.open {
         cx.ui.ctx().data_mut(|data| data.remove::<Pos2>(menu_id));
     }
+}
+
+/// The gain of a cell at the next whole decibel above and below, within the range, each with the
+/// key of its text. The manual gives the gain of a sample a knob and no step. Whole decibels
+/// take the gain autogain gave a sample, such as -3.7 dB, to -3 and -4, and so back to 0 dB.
+fn gain_steps(db: f64) -> Vec<(f64, &'static str)> {
+    // Tenths first, so a gain a hair under a whole decibel is taken as that decibel.
+    let db = (db * 10.0).round() / 10.0;
+    [
+        (db.floor() + 1.0, "remix.gain_up"),
+        (db.ceil() - 1.0, "remix.gain_down"),
+    ]
+    .into_iter()
+    .filter(|(to, _)| to.is_finite() && to.abs() <= MAX_CELL_GAIN_DB)
+    .collect()
 }
 
 /// The tempo of a cell a step faster and slower, within the range, and its own speed; a cell
@@ -1106,5 +1136,34 @@ fn filter_bar(cx: &mut Cx<'_>, area: Rect, deck: DeckId, remix: &RemixSnapshot, 
     );
     if response.has_focus() {
         paint::focus_ring(painter, theme, bar.expand(3.0), tokens.radius.sm);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gain_steps;
+
+    /// `docs/behavior/remix-deck.md`, *Gain of a cell*: the menu takes the gain of a cell to the
+    /// next whole decibel either way and never past the range.
+    #[test]
+    fn the_gain_of_a_cell_steps_to_whole_decibels_within_the_range() {
+        assert_eq!(
+            gain_steps(0.0),
+            vec![(1.0, "remix.gain_up"), (-1.0, "remix.gain_down")]
+        );
+        assert_eq!(
+            gain_steps(-3.7),
+            vec![(-3.0, "remix.gain_up"), (-4.0, "remix.gain_down")]
+        );
+        assert_eq!(
+            gain_steps(-2.999_999),
+            vec![(-2.0, "remix.gain_up"), (-4.0, "remix.gain_down")]
+        );
+        assert_eq!(gain_steps(12.0), vec![(11.0, "remix.gain_down")]);
+        assert_eq!(gain_steps(-12.0), vec![(-11.0, "remix.gain_up")]);
+        assert_eq!(
+            gain_steps(11.5),
+            vec![(12.0, "remix.gain_up"), (11.0, "remix.gain_down")]
+        );
     }
 }
